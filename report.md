@@ -1,5 +1,10 @@
 # Kernel security fast-track
 
+**Events this run**
+
+- retired 6.12: 1 patch(es) (landed upstream or superseded)
+- retired 6.1: 1 patch(es) (landed upstream or superseded)
+
 ## 6.18 (base 6.18.67, `18432203ad73`)
 
 Already in tree: 147 · Other architectures (not built): 6 · cve/ backports no longer needed: 6
@@ -153,8 +158,6 @@ Already in tree: 147 · Other architectures (not built): 6 · cve/ backports no 
 
 | | CVE | Upstream | Source | Subject |
 |---|---|---|---|---|
-|  | CVE-2026-143299 | `e498eb93f961` | stable-queue | virtio_ring: use shadow flags when detaching split descriptors |
-| does not build | CVE-2026-143261 | `309f7a5585ae` | stable-queue | libfs: walk offset directories in offset order |
 |  | CVE-2026-143207 | `d9e4ac08ea89` | stable-queue | net/mlx5e: Block E-Switch mode changes during IPsec policy creation |
 |  | CVE-2026-143206 | `0d09de8e4f11` | stable-queue | net/mlx5e: Block E-Switch mode changes during IPsec state creation |
 |  | CVE-2026-145909 | `9bd8ee0c1614` | stable-queue | smb: client: don't replay handle reopens inside SMB2_open() |
@@ -181,6 +184,7 @@ Already in tree: 147 · Other architectures (not built): 6 · cve/ backports no 
 |  | CVE-2026-139565 | `f1c3b87896e6` | mainline | ice: size ring stats arrays from the final queue count |
 |  | CVE-2026-139606 | `939bb6270ee3` | mainline | bpf: Leave out the hidden exit edge of a subprogram without an exit |
 |  | CVE-2026-139455 | `b72a03ebd958` | mainline | cxl/core: Hold the dport host lock across dport lookup and use |
+|  | CVE-2026-143299 | `e498eb93f961` | mainline | virtio_ring: use shadow flags when detaching split descriptors |
 |  | CVE-2026-139434 | `3e32932d3626` | mainline | accel/amdxdna: Reject device heap BO when dev_mem_size is not set |
 |  | CVE-2026-142815 | `c0632d2010ff` | mainline | ksmbd: track delivery of queued TCP writes |
 |  | CVE-2026-142814 | `14ad1f21fbf0` | mainline | ksmbd: retry break notifications on another connection |
@@ -201,6 +205,7 @@ Already in tree: 147 · Other architectures (not built): 6 · cve/ backports no 
 |  | CVE-2026-143109 | `32e564e222b7` | mainline | dcache: let umount find a disconnected ex-mountpoint |
 |  | CVE-2026-143367 | `91068ed2d3ee` | mainline | bpf, x86: Fix bpf_throw() in a prog with a private stack |
 |  | CVE-2026-143085 | `9ce6fca02867` | mainline | sched_ext: Fix stale pick when the donor changes during dispatch |
+| does not build | CVE-2026-143261 | `309f7a5585ae` | mainline | libfs: walk offset directories in offset order |
 |  | CVE-2026-143728 | `3b112e854286` | mainline | btrfs: fix a race between reflink and compressed writes |
 |  | CVE-2026-143060 | `20bed0d6ff62` | mainline | ksmbd: evaluate the DACL in order for explicit access requests |
 |  | CVE-2026-143784 | `5beb86f98c3d` | mainline | Bluetooth: L2CAP: return LE credits from recvmsg under the conn lock |
@@ -272,7 +277,7 @@ Fix any of these with `fasttrack cve <ID>` (add `--claude` for a Claude-made bac
 
 Already in tree: 132 · Other architectures (not built): 12 · cve/ backports no longer needed: 2
 
-### Included (263)
+### Included (262)
 
 | | CVE | Upstream | Source | Subject |
 |---|---|---|---|---|
@@ -308,7 +313,6 @@ Already in tree: 132 · Other architectures (not built): 12 · cve/ backports no
 |  | CVE-2026-143324 | `92b5ce3ca5b7` | stable-queue | bpf: Don't move a MAP_FIXED address in arena_get_unmapped_area() |
 |  | CVE-2026-143312 | `ebc4f217c1fb` | stable-queue | Bluetooth: SMP: Protect link keys during LTK derivation |
 |  | CVE-2026-143311 | `add463a65802` | stable-queue | Bluetooth: SMP: Protect LTK encryption with RCU |
-|  | CVE-2026-143299 | `e498eb93f961` | stable-queue | virtio_ring: use shadow flags when detaching split descriptors |
 |  | CVE-2026-143297 | `3a9892bca4dd` | stable-queue | blk-mq: reset queue state on scheduler teardown |
 |  | CVE-2026-143293 | `d53c1a12ff1c` | stable-queue | virtio_blk: freeze the virtqueue layout at probe time |
 |  | CVE-2026-143291 | `f5128a767261` | stable-queue | can: dev: can_tdc_fill_info(): don't read automatic TDCV if interface is down |
@@ -540,7 +544,7 @@ Already in tree: 132 · Other architectures (not built): 12 · cve/ backports no
 |  | CVE-2026-90040 | `309d28576f0a` | claude | KVM: SVM: Fix SNP AP destroy race with VMRUN |
 |  | CVE-2026-90040 | `d1a3c2162334` | claude | KVM: SEV: Forcefully invalidate SNP VMSA if its backing gmem page is zapped |
 
-### Needs a backport (111)
+### Needs a backport (112)
 
 | | CVE | Upstream | Source | Subject |
 |---|---|---|---|---|
@@ -596,6 +600,7 @@ Already in tree: 132 · Other architectures (not built): 12 · cve/ backports no
 |  | CVE-2026-139455 | `b72a03ebd958` | mainline | cxl/core: Hold the dport host lock across dport lookup and use |
 |  | CVE-2026-139454 | `bcda00c78d07` | mainline | cxl/port: Attach endpoints to a dport under the lock that pins it |
 |  | CVE-2026-139453 | `f3607b6952ca` | mainline | ALSA: hda: Stop unsol events and jack polling before codec unbind |
+|  | CVE-2026-143299 | `e498eb93f961` | mainline | virtio_ring: use shadow flags when detaching split descriptors |
 |  | CVE-2026-143655 | `566ed98e48be` | mainline | drm/amdgpu: fix TLB invalidation fence handling v4 |
 |  | CVE-2026-142815 | `c0632d2010ff` | mainline | ksmbd: track delivery of queued TCP writes |
 |  | CVE-2026-142814 | `14ad1f21fbf0` | mainline | ksmbd: retry break notifications on another connection |
@@ -762,7 +767,7 @@ Fix any of these with `fasttrack cve <ID>` (add `--claude` for a Claude-made bac
 
 Already in tree: 93 · Other architectures (not built): 18 · cve/ backports no longer needed: 9
 
-### Included (591)
+### Included (590)
 
 | | CVE | Upstream | Source | Subject |
 |---|---|---|---|---|
@@ -861,7 +866,6 @@ Already in tree: 93 · Other architectures (not built): 18 · cve/ backports no 
 |  | CVE-2026-143692 | `419c69483a62` | stable-queue | bpf: Limit reads of variables of the kernel |
 |  | CVE-2026-143336 | `8517ed4429a2` | stable-queue | vdpa_sim: serialize IOTLB updates with dataplane access |
 |  | CVE-2026-143316 | `5d005ded2cb1` | stable-queue | Bluetooth: L2CAP: Hold incoming data until encryption key size is known |
-|  | CVE-2026-143299 | `e498eb93f961` | stable-queue | virtio_ring: use shadow flags when detaching split descriptors |
 |  | CVE-2026-143288 | `bc2170d36586` | stable-queue | nvme-loop: delete the controller if a reset fails |
 |  | CVE-2026-143136 | `98d949a15ff9` | stable-queue | net: gro: invalidate frag0 after a pull |
 |  | CVE-2026-143032 | `0e85145af984` | stable-queue | smb: client: don't write back through O_DIRECT handles |
@@ -1358,7 +1362,7 @@ Already in tree: 93 · Other architectures (not built): 18 · cve/ backports no 
 |  | CVE-2026-98295 | `d236517c264e` | claude | Bluetooth: coredump: Quiesce dump work on unregister |
 |  | CVE-2024-53177 | `a9685b409a03` | claude | smb: prevent use-after-free due to open_cached_dir error paths |
 
-### Needs a backport (154)
+### Needs a backport (155)
 
 | | CVE | Upstream | Source | Subject |
 |---|---|---|---|---|
@@ -1438,6 +1442,7 @@ Already in tree: 93 · Other architectures (not built): 18 · cve/ backports no 
 |  | CVE-2026-99495 | `5e9b339f3232` | mainline | s390/zcrypt: Fix and improve zcrypt reply message verification checks |
 |  | CVE-2026-99493 | `7b88e8b6d714` | mainline | s390/zcrypt: Guard domain index uses against speculative bypass |
 |  | CVE-2026-139453 | `f3607b6952ca` | mainline | ALSA: hda: Stop unsol events and jack polling before codec unbind |
+|  | CVE-2026-143299 | `e498eb93f961` | mainline | virtio_ring: use shadow flags when detaching split descriptors |
 | does not build | CVE-2026-100057 | `2d36ec73836e` | mainline | net: erspan: set lltx to avoid sch_direct_xmit deadlock |
 |  | CVE-2026-142815 | `c0632d2010ff` | mainline | ksmbd: track delivery of queued TCP writes |
 |  | CVE-2026-142814 | `14ad1f21fbf0` | mainline | ksmbd: retry break notifications on another connection |
