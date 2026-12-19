@@ -34,6 +34,7 @@ Apply the patches in `series.conf` order on the commit in `base`. Each [release]
 | `report.md` | Latest gather-and-verify report, per series |
 | `cve-report.md` | Latest per-incident resolution report |
 | `unpatched.json`, `cves.json`, `attempts.json` | Machine-readable state consumed by the tool |
+| `built-files/` | Sources each Armbian kernel config compiles, made by `scripts/built-files.py`; marks fixes in code no config builds as low priority |
 
 ## Requirements
 
@@ -89,6 +90,29 @@ Each candidate gets one verdict:
 | `superseded` | a `cve/` backport that is not needed: the fix applies unchanged or is in tree |
 
 `run` adapts nothing itself. The patch set holds upstream patches unchanged, then the reviewed backports from `cve/`.
+
+### Low priority: code no Armbian config builds
+
+`built-files/<series>--<config>--<arch>.txt.xz` lists the sources each Armbian kernel config compiles
+(vmlinux and modules, Armbian's patches and drivers included). A `needs-backport` fix is marked
+`"priority": "low"` in `unpatched.json`, with `priority_reason`, when none of its files is built: no listed
+source, no header a listed source includes, and no header Armbian's patches include. It stays open, under its own
+heading in `report.md`, and `fasttrack cve --unpatched` takes it last: people who build their own kernels can
+enable that code. A series is marked only when every config the framework builds for it has its list
+(`built-files/index.json`, `complete`). The configs are all those that build a kernel of the series, from the
+stable tree or from a vendor tree: 6.1 is built only from vendor trees (Rockchip, i.MX). The fixes do not reach
+vendor kernels, but their lists say what Armbian builds of that series. `built-files/MAP.md` is the map of all
+kernel configs: how many there are, which count, their tree and boards. The script writes it on every run.
+
+`scripts/built-files.py --work <dir>` keeps the lists in step with armbian/build. Armbian's pre-computed
+<https://github.armbian.com/image-info.json> gives the configs of each series. A list is made again only when
+its `config/kernel/*.config` changed (sha256 in `index.json`), when the `weekly` branch changed its
+`patches/<series>` (stable tree only: the tree is made with `KERNEL_CVE_PATCHES=yes`, and the framework applies
+the series only while the stable branch is at the series `base`), or when armbian/build moves a vendor config to
+another source or ref (`tree` in `index.json`). For each one, `scripts/built-files.sh` lets
+`./compile.sh rewrite-kernel-config` prepare the real tree and lists the sources with `make -n vmlinux modules`
+in Armbian's build container. It needs docker and about 20 GB of disk (7 GB of framework caches, the 6 GB build
+image, room for one kernel tree); `--dry-run` says what it would make, in seconds and without docker.
 
 ### Patches retire themselves
 
@@ -186,6 +210,7 @@ Once merged, the next `run` adds it to `patches/<series>/`, after the clean main
 - **Full run:** sync, `run`, then `prune`. Changes to `patches/`, `cve/` deletions, `report.md`, `unpatched.json`, `cves.json`, `state.json` and `events.json` go to `main` through a PR that the bot merges itself. A run with nothing new commits nothing. Opens an issue labelled `security` when a pending CVE is actively exploited.
 - **Release:** when a full run changes `patches/`, the job tags `patches-YYYYMMDD-HHMM`. The release notes list the fixes per series (`fasttrack release-notes`). Each series is attached as `armbian-cve-<series>-<tag>.tar.gz`.
 - **Runners:** repo variable `FASTTRACK_RUNNER` moves the full run to a self-hosted runner label, `BUILDTEST_RUNNER` the build test. Use a fixed runner for the full run, so `data/` stays on disk.
+- **Built files:** `.github/workflows/built-files.yml` checks every hour, on a GitHub-hosted runner, whether a config, `image-info.json` or the `weekly` bases changed (`built-files.py --dry-run`). Only then it makes the changed lists on the runner named by repo variable `BUILTFILES_RUNNER` (docker, about 20 GB; keep it fixed so the caches stay) and merges them to `main` through a bot PR. Without the variable the lists are not updated.
 - **Status:** <https://actions.armbian.com/?repo=cve> shows all workflows of this repository.
 - **Manual dispatch:** takes CVE ids, or `unpatched`, plus an optional fix commit and a Claude toggle. Results go to `cve/` on a branch, with a PR into `main` for review. Claude in CI needs the `ANTHROPIC_API_KEY` secret.
 

@@ -20,9 +20,10 @@ import stat
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
-from fasttrack import build, cli, emit, engine, followups, incident, queue, sync, vulns
+from fasttrack import build, built, cli, emit, engine, followups, incident, queue, sync, vulns
 from fasttrack.queue import load_queue
 
 
@@ -186,6 +187,179 @@ class TestVulns(Fixture):
     def test_find(self):
         self.assertEqual(vulns.find(self.data / "vulns", "cve-2026-0003").fix_commits, [self.C])
         self.assertIsNone(vulns.find(self.data / "vulns", "CVE-2026-9999"))
+
+
+class TestBuilt(Fixture):
+    """Low priority for fixes in code no Armbian config builds (built-files/, scripts/built-files.py)."""
+
+    def lists(self, built_files=("adapt.c", "foo.c"), complete=True, failed=()):
+        import lzma
+        d = self.out / "built-files"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "6.18--linux-x-current--arm64.txt.xz").write_bytes(lzma.compress("".join(f + "\n" for f in built_files).encode()))
+        (d / "index.json").write_text(json.dumps({"series": {"6.18": {"configs": ["linux-x-current--arm64"],
+                                                                       "complete": complete}},
+                                                  "failed_dumps": list(failed)}))
+        return d
+
+    def run_with(self, d):
+        return engine.run_series(self.repo, (6, 18), self.records, self.data / "stable-queue", {}, {"6.18": "6.18.2"},
+                                 remote="none", built_root=d)
+
+    def test_needs_backport_in_code_no_config_builds_is_low_priority_and_stays_open(self):
+        res = self.run_with(self.lists())
+        v = {c.upstream: c for c in res.candidates}
+        self.assertEqual((v[self.C].verdict, v[self.C].priority), (engine.CONFLICT, built.LOW))     # baz.c: not built
+        self.assertIn("baz.c: not compiled or included", v[self.C].priority_reason)
+        self.assertEqual(v[self.E].priority, "")                                                  # adapt.c: built
+        rows = {r["upstream"]: r for r in emit.unpatched([res])}
+        self.assertEqual(rows[self.C]["priority"], "low")                                         # still open
+        self.assertNotIn("priority", rows[self.E])
+        self.assertEqual(emit.index([res])["CVE-2026-0003"]["6.18"][0]["status"], "low-priority")
+        self.assertIn("### Needs a backport, low priority (no Armbian config builds the code) (1)", emit.report([res], []))
+        # --unpatched: low priority last
+        p = self.tmp / "unpatched.json"
+        p.write_text(json.dumps(emit.unpatched([res])))
+        self.assertEqual(list(incident.load_unpatched(p)), ["CVE-2026-0006", "CVE-2026-0003"])
+
+    def test_no_marking_without_complete_lists(self):
+        for d in (self.lists(complete=False), self.lists(failed=["board edge"]), self.tmp / "nothing"):
+            self.assertTrue(all(c.priority == "" for c in self.run_with(d).candidates))
+        self.assertIsNone(built.load(self.tmp / "nothing", "6.18"))
+
+    def test_headers_count_when_a_built_source_includes_them(self):
+        commit(self.repo, "headers", **{"inc.h": "int x;\n", "lone.h": "int y;\n",
+                                        "foo.c": lines("foo") + '#include "inc.h"\n', "Kconfig": "config X\n"})
+        ref = sh(self.repo, "git", "rev-parse", "HEAD").strip()
+        b = built.Built("6.18", {"foo.c"}, ["linux-x-current--arm64"], {"arm64"}, {"patched.h"})
+        self.assertIsNone(b.not_built(self.repo, ref, ["inc.h"]))                    # foo.c includes it
+        self.assertIn("lone.h", b.not_built(self.repo, ref, ["lone.h"]))
+        self.assertIsNone(b.not_built(self.repo, ref, ["Kconfig"]))                  # not a source: we cannot tell
+        self.assertIsNone(b.not_built(self.repo, ref, ["drv/patched.h"]))            # an Armbian patch includes it
+        self.assertIn("arch s390", b.not_built(self.repo, ref, ["arch/s390/a.c", "lone.h"]))
+        self.assertIsNone(b.not_built(self.repo, ref, ["Documentation/a.rst"]))
+        self.assertIsNone(b.not_built(self.repo, ref, ["include/linux/new_in_mainline.h"]))  # not in the series
+
+    def test_built_files_script_remakes_only_changed_configs(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("built_files", Path(__file__).resolve().parent.parent / "scripts" / "built-files.py")
+        bf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bf)
+        up = self.tmp / "armbian-build"
+        (up / "config" / "kernel").mkdir(parents=True)
+        (up / "patch" / "kernel" / "x").mkdir(parents=True)
+        sh(up, "git", "init", "-q", "-b", "main")
+        sh(up, "git", "config", "user.email", "t@t")
+        sh(up, "git", "config", "user.name", "t")
+        (up / "patch" / "kernel" / "x" / "a.patch").write_text('+#include <linux/armbian.h>\n')
+        commit(up, "base", **{"config/kernel/linux-a-current.config": "A=y\n", "config/kernel/linux-b-edge.config": "B=y\n"})
+        work, out = self.tmp / "work", self.tmp / "bf"
+        sh(self.tmp, "git", "clone", "-q", str(up), str(work / "build"))
+        targets = {("6.18", "linux-a-current", "arm64"): ("board-a", "current"), ("7.3", "linux-b-edge", "armhf"): ("board-b", "edge")}
+        made = []
+
+        def make(w, tfile):
+            for line in tfile.read_text().splitlines():
+                s, c, a, *_ = line.split()
+                made.append(c)
+                (w / "lists" / f"{s}--{c}--{a}.txt").write_text("drv/a.c\n")
+                (w / "build" / "config" / "kernel" / f"{c}.config").write_text("REWRITTEN\n")   # the framework does this
+
+        bases = {"6.18": "b618", "7.3": "b73"}
+        failed = []
+        with unittest.mock.patch.object(bf, "inventory", lambda *a: (targets, failed)), \
+             unittest.mock.patch.object(bf, "load_entries", lambda s: []), \
+             unittest.mock.patch.object(bf, "weekly_patches", lambda s: bases[s]), \
+             unittest.mock.patch.object(bf, "series_from_config", lambda: ["6.18", "7.3"]):
+            r = bf.update(work, out, make_lists=make)
+            self.assertEqual((r["made"], made), (["6.18--linux-a-current--arm64", "7.3--linux-b-edge--armhf"], ["linux-a-current", "linux-b-edge"]))
+            self.assertEqual(sh(work / "build", "git", "status", "--short"), "")
+            commit(up, "b changes", **{"config/kernel/linux-b-edge.config": "B=m\n"})
+            made.clear()
+            self.assertEqual(bf.update(work, out, dry_run=True)["remake"], ["7.3--linux-b-edge--armhf"])
+            r = bf.update(work, out, make_lists=make)
+            self.assertEqual(made, ["linux-b-edge"])
+            # weekly moved 6.18 to another kernel: its lists are made again, 7.3's are not
+            bases["6.18"] = "c618"
+            made.clear()
+            bf.update(work, out, make_lists=make)
+            self.assertEqual(made, ["linux-a-current"])
+            # a list from a vendor tree does not follow the weekly patches, it follows the tree
+            targets[("6.18", "linux-v-vendor", "arm64")] = ("board-v", "vendor", "github.com/vendor/linux branch:v1")
+            commit(up, "vendor config", **{"config/kernel/linux-v-vendor.config": "V=y\n"})
+            made.clear()
+            bf.update(work, out, make_lists=make)
+            self.assertEqual(made, ["linux-v-vendor"])
+            bases["6.18"] = "d618"
+            made.clear()
+            bf.update(work, out, make_lists=make)
+            self.assertEqual(made, ["linux-a-current"])
+            targets[("6.18", "linux-v-vendor", "arm64")] = ("board-v", "vendor", "github.com/vendor/linux branch:v2")
+            self.assertEqual(bf.update(work, out, dry_run=True)["remake"], ["6.18--linux-v-vendor--arm64"])
+            made.clear()
+            bf.update(work, out, make_lists=make)
+            self.assertEqual(made, ["linux-v-vendor"])
+            lv = json.loads((out / "index.json").read_text())["lists"]["6.18--linux-v-vendor--arm64"]
+            self.assertEqual((lv["tree"], lv["weekly_patches"]), ("github.com/vendor/linux branch:v2", ""))
+            del targets[("6.18", "linux-v-vendor", "arm64")]
+            bf.update(work, out, make_lists=make)
+            # a board stops giving its config while another board still covers the target: no list changes,
+            # but the index is published again, without complete series; and again when the dump comes back
+            self.assertFalse(bf.update(work, out, dry_run=True)["failed_changed"])
+            failed.append("board-c edge")
+            r = bf.update(work, out, dry_run=True)
+            self.assertEqual((r["remake"], r["gone"], r["failed_changed"]), ([], [], True))
+            bf.update(work, out, make_lists=make)
+            idx = json.loads((out / "index.json").read_text())
+            self.assertEqual((idx["failed_dumps"], idx["series"]["7.3"]["complete"]), (["board-c edge"], False))
+            self.assertIsNone(built.load(out, "7.3"))
+            self.assertFalse(bf.update(work, out, dry_run=True)["failed_changed"])
+            failed.clear()
+            self.assertTrue(bf.update(work, out, dry_run=True)["failed_changed"])
+            bf.update(work, out, make_lists=make)
+            self.assertFalse(bf.update(work, out, dry_run=True)["failed_changed"])
+        idx = json.loads((out / "index.json").read_text())
+        self.assertTrue(idx["series"]["7.3"]["complete"])
+        self.assertEqual((out / "armbian-includes.txt").read_text(), "armbian.h\n")
+        b = built.load(out, "7.3")
+        self.assertEqual((b.files, b.arches), ({"drv/a.c"}, {"arm"}))
+        self.assertEqual((idx["weekly_patches"], idx["lists"]["6.18--linux-a-current--arm64"]["weekly_patches"]),
+                         ({"6.18": "d618", "7.3": "b73"}, "d618"))
+
+    def test_built_files_inventory_from_image_info(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("built_files", Path(__file__).resolve().parent.parent / "scripts" / "built-files.py")
+        bf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bf)
+        stable = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
+
+        def entry(board, branch, ok=True, **out):
+            return {"config_ok": ok, "in": {"vars": {"BOARD": board, "BRANCH": branch}}, "out": out}
+
+        f = self.tmp / "image-info.json"
+        f.write_text(json.dumps([
+            entry("a", "current", KERNELSOURCE=stable, KERNEL_MAJOR_MINOR="6.18", LINUXCONFIG="linux-x-current", ARCH="arm64"),
+            entry("b", "current", KERNELSOURCE=stable, KERNEL_MAJOR_MINOR="6.18", LINUXCONFIG="linux-x-current", ARCH="arm64"),
+            entry("c", "vendor", KERNELSOURCE="https://github.com/vendor/linux", KERNELBRANCH="branch:rk-6.1",
+                  KERNEL_MAJOR_MINOR="6.1", LINUXCONFIG="linux-v", ARCH="arm64"),
+            entry("d", "edge", KERNELSOURCE=stable, KERNEL_MAJOR_MINOR="7.4", LINUXCONFIG="linux-y-edge", ARCH="arm64"),
+            entry("e", "edge", ok=False)]))
+        targets, failed = bf.inventory(["6.18", "6.1"], str(f))
+        # 6.1 is built only from a vendor tree: it is a target too, with its tree
+        self.assertEqual(targets, {("6.1", "linux-v", "arm64"): ("c", "vendor", "github.com/vendor/linux branch:rk-6.1"),
+                                   ("6.18", "linux-x-current", "arm64"): ("a", "current", "")})
+        self.assertEqual(failed, ["e edge"])
+        # the map counts every config file: with a list, on a series not followed, used by no board
+        build = self.tmp / "b"
+        (build / "config" / "kernel").mkdir(parents=True)
+        for c in ("linux-x-current", "linux-v", "linux-y-edge", "linux-unused"):
+            (build / "config" / "kernel" / f"{c}.config").write_text("")
+        m = bf.config_map(["6.18", "6.1"], bf.load_entries(str(f)), build, {"6.18--linux-x-current--arm64": {}})
+        for line in ("| files in `config/kernel/` | 4 |", "| used by at least one board | 3 |", "| with a list of built files | 1 |",
+                     "| 6.1 | `linux-v` | arm64 | vendor/linux rk-6.1 | 1 | **missing** |",
+                     "| 6.18 | `linux-x-current` | arm64 | stable | 2 | yes |", "| 7.4 | `linux-y-edge` | arm64 | stable | 1 |",
+                     "`linux-unused`"):
+            self.assertIn(line, m)
 
 
 class TestPatchFiles(unittest.TestCase):
