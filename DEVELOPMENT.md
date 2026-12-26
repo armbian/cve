@@ -34,7 +34,7 @@ Apply the patches in `series.conf` order on the commit in `base`. Each [release]
 | `report.md` | Latest gather-and-verify report, per series |
 | `cve-report.md` | Latest per-incident resolution report |
 | `unpatched.json`, `cves.json`, `attempts.json` | Machine-readable state consumed by the tool |
-| `built-files/` | Sources each Armbian kernel config compiles, made by `scripts/built-files.py`; marks fixes in code no config builds as low priority |
+| `built-files/` | Sources each Armbian kernel config compiles, made by `scripts/built-files.py`; marks fixes in code no config builds as low priority; `armbian-config-profile.json` sorts the hardening failures of the full configs (`scripts/config-profile.py`) |
 
 ## Requirements
 
@@ -104,6 +104,13 @@ stable tree or from a vendor tree: 6.1 is built only from vendor trees (Rockchip
 vendor kernels, but their lists say what Armbian builds of that series. `built-files/MAP.md` is the map of all
 kernel configs: how many there are, which count, their tree and boards. The script writes it on every run.
 
+Next to each list, `<series>--<config>--<arch>.config.xz` is the full kernel config the list was made with: the
+config Armbian's framework prepares, after `olddefconfig` on that tree. The files in `config/kernel/` of
+armbian/build are defconfigs and do not say what a default leaves on or off; this one does. `build` in
+`index.json` records the kernel version, `ARCH`, `CROSS_COMPILE` and the framework's patching summary of
+that build. They are written when a list is made, so they appear as the lists are made again. `MAP.md` links
+each full config in the table of the configs that count.
+
 `scripts/built-files.py --work <dir>` keeps the lists in step with armbian/build. Armbian's pre-computed
 <https://github.armbian.com/image-info.json> gives the configs of each series. A list is made again only when
 its `config/kernel/*.config` changed (sha256 in `index.json`), when the `weekly` branch changed its
@@ -113,6 +120,20 @@ another source or ref (`tree` in `index.json`). For each one, `scripts/built-fil
 `./compile.sh rewrite-kernel-config` prepare the real tree and lists the sources with `make -n vmlinux modules`
 in Armbian's build container. It needs docker and about 20 GB of disk (7 GB of framework caches, the 6 GB build
 image, room for one kernel tree); `--dry-run` says what it would make, in seconds and without docker.
+
+`scripts/config-profile.py` checks each full config with
+[kernel-hardening-checker](https://github.com/a13xp0p0v/kernel-hardening-checker) (the commit is fixed in
+`built-files.yml`) and sorts every failed kernel config check: `arch` when every config of the architecture
+fails it, `family` when every config of the family does (config name without `linux-` and the branch, families
+of two or more configs), `line` when only that config does, `misaligned` otherwise. The first two are the Armbian
+profile. `built-files/armbian-config-profile.json` is for armbian/build's kernel security check, which can keep
+the profile failures of a PR collapsed and show the rest; `built-files/PROFILE.md` has the counts and the
+misaligned options, one decision each, and the configs furthest from the profile, one decision each. With
+`--build`, a line or misaligned failure is tagged `written` when its option is set in armbian/build's
+`config/kernel/<config>.config` (a maintainer's choice), `not written` when it is not (the kernel's default or a value set by
+another option), and `unknown` when armbian/build has no config file for that config. A failure whose option is not in the
+config at all ("is not found") is listed in `not_in_config`; that kernel can still have the option with a dependency off, and
+when another config of the same version has it, the failure is also in `dependency_off`. Only changed configs are checked again.
 
 ### Patches retire themselves
 
