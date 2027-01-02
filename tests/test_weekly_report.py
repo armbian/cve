@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "weekly-report.py"
@@ -168,6 +169,52 @@ class WeeklyReportTest(unittest.TestCase):
         self.assertIn(wr.AI_NOTE, body)
 
 
+    def test_rank_kev_then_cvss_then_commit_estimate(self):
+        self.repo.commit(T0, {"6.18": []}, tag="weekly-2027-01-01")
+        fixes = [fix(1, ["CVE-1"], subject="fix a typo"),
+                 fix(2, ["CVE-2"], subject="net: fix use-after-free a remote attacker can trigger"),
+                 fix(3, ["CVE-3"], subject="fix a memory leak"),
+                 fix(4, ["CVE-4"], subject="fix a crash")]
+        self.repo.commit(T0 + DAY, {"6.18": fixes}, tag="weekly-2027-01-08")
+        scores = {"CVE-1": {"kev": True, "percentile": 0.1},
+                  "CVE-3": {"cvss": 9.8, "vector": "CVSS:3.1/AV:N", "epss": 0.5, "percentile": 0.99},
+                  "CVE-4": {"epss": 0.001, "percentile": 0.05}}
+        rep = wr.build(self.repo.path, "weekly-2027-01-01", "weekly-2027-01-08", scores=scores)
+        ranked = [c["cve"] for c in rep.candidates]
+        # KEV beats all; CVSS 9.8 beats the estimate 9.0 (remote + memory corruption); crash 5.0 beats none 3.0
+        self.assertEqual(ranked, ["CVE-1", "CVE-3", "CVE-2", "CVE-4"])
+        c2 = next(c for c in rep.candidates if c["cve"] == "CVE-2")
+        self.assertEqual((c2["attack"], c2["impact"], c2["estimate"]), ("remote", "memory corruption", 9.0))
+        block = wr.render_post(rep, "docs/weekly/2027-01-08.md").split(wr.AI_START)[1].split(wr.AI_END)[0]
+        self.assertEqual([line.split("**")[1] for line in block.splitlines() if line.startswith("- **")],
+                         ["CVE-1", "CVE-3", "CVE-2", "CVE-4"])
+
+    def test_fetch_scores_reads_epss_vulnrichment_and_nvd(self):
+        def fake(url, timeout=30):
+            if url.startswith(wr.EPSS_URL):
+                return {"data": [{"cve": "CVE-2027-1001", "epss": "0.2", "percentile": "0.9"}]}
+            if "vulnrichment" in url:
+                if "CVE-2027-1001" not in url:
+                    raise OSError("404")
+                return {"containers": {"adp": [{"metrics": [
+                    {"cvssV3_1": {"baseScore": 7.8, "vectorString": "CVSS:3.1/AV:L/PR:L"}},
+                    {"other": {"type": "ssvc", "content": {"options": [{"Exploitation": "active"}]}}}]}]}}
+            return {"vulnerabilities": [{"cve": {"metrics": {"cvssMetricV31": [
+                {"cvssData": {"baseScore": 5.5, "vectorString": "CVSS:3.1/AV:L"}}]}}}]}
+        with unittest.mock.patch.object(wr, "_get_json", fake), unittest.mock.patch.object(wr, "NVD_PAUSE", 0):
+            got = wr.fetch_scores(["CVE-2027-1001", "CVE-2027-1002"], log=lambda m: None)
+        self.assertEqual(got["CVE-2027-1001"], {"epss": 0.2, "percentile": 0.9, "cvss": 7.8,
+                                                "vector": "CVSS:3.1/AV:L/PR:L", "kev": True})
+        self.assertEqual(got["CVE-2027-1002"], {"cvss": 5.5, "vector": "CVSS:3.1/AV:L"})
+
+    def test_fetch_failures_do_not_stop_the_report(self):
+        def down(url, timeout=30):
+            raise OSError("503")
+        with unittest.mock.patch.object(wr, "_get_json", down), unittest.mock.patch.object(wr, "NVD_PAUSE", 0):
+            got = wr.fetch_scores(["CVE-2027-1"], log=lambda m: None)
+        self.assertEqual(got, {"CVE-2027-1": {}})
+
+
 _hspec = importlib.util.spec_from_file_location("weekly_highlights", SCRIPT.parent / "weekly-highlights.py")
 wh = importlib.util.module_from_spec(_hspec)
 sys.modules["weekly_highlights"] = wh
@@ -175,19 +222,42 @@ _hspec.loader.exec_module(wh)
 
 
 class HighlightsTest(unittest.TestCase):
-    BODY = ("- Highlights: fallback. <!-- ai-note -->\n\n# Post\n\n<!-- ai-highlights -->\n- **CVE-1**: old\n"
-            "<!-- /ai-highlights -->\n\nRest.\n")
+    FACTS = {"total": 12, "start": "January 1, 2027", "end": "January 8, 2027",
+             "per_series": {"6.12": 10, "6.18": 4}, "overlap": True}
+    CANDIDATES = [{"cve": f"CVE-{n}"} for n in range(1, 8)]
+    BODY = ("- Post: fixed. <!-- ai-note -->\n\n<!-- ai-intro -->\n# Old title\n\nOld intro.\n<!-- /ai-intro -->\n\n"
+            "<!-- ai-highlights -->\n- **CVE-1**: old\n<!-- /ai-highlights -->\n\nRest.\n")
+    GOOD = {"title": "A calm week: 12 kernel fixes",
+            "intro": "Between January 1, 2027 and January 8, 2027 your kernel got 12 fixes: 10 for 6.12 and 4 for 6.18.",
+            "highlights": [{"cve": f"CVE-{n}", "text": f"<b>pick</b> {n} @someone"} for n in (7, 6, 5, 4, 3, 99)]}
 
-    def test_ai_picks_replace_the_fallback_and_the_note(self):
-        out = wh.apply(self.BODY, "- **CVE-9**: <b>new</b> pick @someone", "claude-test")
-        self.assertNotIn("CVE-1", out)
-        self.assertIn("- **CVE-9**: new pick @\u200bsomeone", out)
-        self.assertIn("- Highlights: chosen and written by claude-test.", out)
+    def test_checked_ai_text_replaces_the_fixed_text(self):
+        intro, highlights = wh.validate(self.GOOD, self.FACTS, self.CANDIDATES)
+        out = wh.apply(self.BODY, intro, highlights, "claude-test")
+        self.assertIn("# A calm week: 12 kernel fixes", out)
+        self.assertNotIn("Old intro", out)
+        self.assertIn("- **CVE-7**: pick 7 @\u200bsomeone", out)
+        self.assertNotIn("CVE-99", out)  # not a candidate
+        self.assertEqual(len(highlights), 5)
+        self.assertIn("- Post: title and intro and the 5 highlights written by claude-test.", out)
         self.assertTrue(out.endswith("<!-- /ai-highlights -->\n\nRest.\n"))
+
+    def test_intro_with_a_wrong_count_keeps_the_fixed_wording(self):
+        bad = dict(self.GOOD, intro="Between January 1, 2027 and January 8, 2027 your kernel got 12 fixes.")
+        intro, highlights = wh.validate(bad, self.FACTS, self.CANDIDATES)
+        self.assertIsNone(intro)
+        out = wh.apply(self.BODY, intro, highlights, "m")
+        self.assertIn("Old intro.", out)
+        self.assertIn("- Post: the 5 highlights written by m.", out)
+
+    def test_too_few_known_cves_keeps_the_ranked_list(self):
+        bad = dict(self.GOOD, highlights=[{"cve": "CVE-99", "text": "x"}, {"cve": "CVE-1", "text": "y"}])
+        _, highlights = wh.validate(bad, self.FACTS, self.CANDIDATES)
+        self.assertIsNone(highlights)
 
     def test_missing_markers_raise(self):
         with self.assertRaises(ValueError):
-            wh.apply("no markers", "- x", "m")
+            wh.apply("no markers", ["# t"], None, "m")
 
 
 if __name__ == "__main__":

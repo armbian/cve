@@ -53,7 +53,7 @@ jobs:
           [ -n "$TO_REF" ] && args+=(--to "$TO_REF")
           python3 scripts/weekly-report.py "${args[@]}" \
             --output "$RUNNER_TEMP/list.md" --post "$RUNNER_TEMP/body.md" \
-            --candidates "$RUNNER_TEMP/candidates.json" > "$RUNNER_TEMP/summary.json"
+            --candidates "$RUNNER_TEMP/candidates.json" --fetch-scores > "$RUNNER_TEMP/summary.json"
           cat "$RUNNER_TEMP/summary.json"
           python3 - "$RUNNER_TEMP/summary.json" >> "$GITHUB_OUTPUT" <<'EOF'
           import json, sys

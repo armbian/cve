@@ -13,6 +13,7 @@ at or before --from. Standard library and git only.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import html
 import json
@@ -21,22 +22,40 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_URL = "https://github.com/armbian/cve"
 WEEKLY_TAG = re.compile(r"^weekly-(\d{4}-\d{2}-\d{2})$")
-MAX_CANDIDATES = 15
+MAX_CANDIDATES = 25  # ranked fixes the AI chooses from
 
-# Keyword groups for highlight candidates. Label -> pattern on the commit message.
-KEYWORDS = [
-    ("unprivileged or local user", r"\bunprivileged\b|\blocal (?:user|attacker)s?\b"),
-    ("remote attacker", r"\bremote(?:ly)?\b.{0,40}\b(?:attacker|trigger|exploit)|\bremote attacker"),
-    ("memory leak", r"\bmemory leak|\bleaks? memory\b|\bkmemleak\b"),
-    ("use-after-free", r"\buse[- ]after[- ]free\b|\bUAF\b"),
-    ("out-of-bounds access", r"\bout[- ]of[- ]bounds?\b|\bOOB\b|\boverflow"),
-    ("crash", r"\bcrash|\bpanic\b|\boops\b|\bNULL pointer dereference|\bBUG:"),
+# Commit-text classes: the estimate when a CVE has no CVSS score yet. The first match wins.
+# Attack: how the bug is reached. Impact: what it does. Label, pattern, points.
+ATTACK = [
+    ("remote", r"\bremote(?:ly)?\b.{0,40}\b(?:attacker|trigger|exploit|peer|packet)|\bremote attacker"
+               r"|\bmalicious (?:peer|server|client|packet|frame)|\bcrafted (?:packet|frame)", 2.0),
+    ("local unprivileged", r"\bunprivileged\b|\blocal (?:user|attacker)s?\b|\buser namespace|\bany user\b", 1.0),
 ]
+IMPACT = [
+    ("memory corruption", r"\buse[- ]after[- ]free\b|\bUAF\b|\bout[- ]of[- ]bounds? (?:write|access)|\bOOB write"
+                          r"|\bdouble[- ]free\b|\bheap overflow|\bbuffer overflow|\btype confusion"
+                          r"|\bprivilege escalation|\bgain root\b", 7.0),
+    ("information leak", r"\binfo(?:rmation)?[- ]?leak|\bleaks? (?:kernel|uninitiali[sz]ed|stack)"
+                         r"|\buninitiali[sz]ed (?:memory|data|value)|\bout[- ]of[- ]bounds? read|\bOOB read", 5.0),
+    ("crash", r"\bcrash|\bpanic\b|\boops\b|\bNULL pointer dereference|\bBUG:|\bdeadlock|\bhang\b"
+              r"|\bout[- ]of[- ]bounds?\b|\boverflow", 5.0),
+    ("memory leak", r"\bmemory leak|\bleaks? memory\b|\bkmemleak\b|\brefcount leak", 3.5),
+]
+NO_IMPACT = 3.0
+KEV_POINTS = 100.0
+
+EPSS_URL = "https://api.first.org/data/v1/epss?cve="
+VULNRICHMENT_URL = "https://raw.githubusercontent.com/cisagov/vulnrichment/develop/{year}/{bucket}xxx/{cve}.json"
+NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId="
+NVD_MAX = 30          # unauthenticated NVD allows 5 requests per 30 s: cap the time spent
+NVD_PAUSE = 6.5
 
 
 class ReportError(Exception):
@@ -247,7 +266,27 @@ def needs_backport(cves_json: dict, cve: str) -> list[str]:
     return sorted(out, key=series_key)
 
 
-def candidates(git: Git, to_sha: str, rows: list[Row]) -> list[dict]:
+def classify(text: str, classes) -> tuple[str, float]:
+    for label, rx, points in classes:
+        if re.search(rx, text, re.I):
+            return label, points
+    return "", 0.0
+
+
+def rank(kev: bool, score: dict, text: str) -> dict:
+    """Criticality: KEV first, then CVSS (or the commit-text estimate without one), plus EPSS."""
+    attack, attack_pts = classify(text, ATTACK)
+    impact, impact_pts = classify(text, IMPACT)
+    estimate = min((impact_pts or NO_IMPACT) + attack_pts, 10.0)
+    cvss = score.get("cvss")
+    base = cvss if cvss is not None else estimate
+    pct = score.get("percentile") or 0.0
+    return {"attack": attack, "impact": impact, "estimate": estimate,
+            "rank": round((KEV_POINTS if kev else 0.0) + base + 2.0 * pct, 3)}
+
+
+def candidates(git: Git, to_sha: str, rows: list[Row], scores: dict) -> list[dict]:
+    """Every new CVE, ranked by criticality; the top MAX_CANDIDATES go to the report."""
     try:
         cves_json = json.loads(git.show(to_sha, "cves.json"))
     except (ReportError, json.JSONDecodeError):
@@ -255,23 +294,97 @@ def candidates(git: Git, to_sha: str, rows: list[Row]) -> list[dict]:
     out = []
     for r in rows:
         text = "\n".join(commit_message(git, to_sha, p) for p in r.patches)
-        matched = [label for label, rx in KEYWORDS if re.search(rx, text, re.I)]
-        if not (r.kev or matched):
-            continue
+        score = scores.get(r.cve, {})
+        kev = r.kev or bool(score.get("kev"))
         out.append({
             "cve": r.cve,
             "title": r.patches[0].subject,
-            "kev": r.kev,
-            "matched": matched,
+            "kev": kev,
+            **{k: score.get(k) for k in ("cvss", "vector", "epss", "percentile")},
+            **rank(kev, score, text),
             "series": r.series,
             "needs_backport": [s for s in needs_backport(cves_json, r.cve) if s not in r.series],
             "message": text[:4000],
         })
-    out.sort(key=lambda c: (not c["kev"], -len(c["matched"]), c["cve"]))
+    out.sort(key=lambda c: (-c["rank"], c["cve"]))
     return out[:MAX_CANDIDATES]
 
 
-def build(repo: Path, from_ref: str | None, to_ref: str | None) -> Report:
+# ----------------------------------------------------------------------- scores
+
+
+def _get_json(url: str, timeout: int = 30):
+    req = urllib.request.Request(url, headers={"User-Agent": "armbian-cve-weekly-report"})
+    with urllib.request.urlopen(req, timeout=timeout) as f:
+        return json.load(f)
+
+
+def _cvss_from(metrics) -> dict:
+    """The newest CVSS: CVE JSON 5 ADP metrics (a list) or NVD metrics (a dict)."""
+    found = []
+    if isinstance(metrics, list):
+        for key in ("cvssV4_0", "cvssV3_1", "cvssV3_0"):
+            found += [m[key] for m in metrics if isinstance(m, dict) and isinstance(m.get(key), dict)]
+    elif isinstance(metrics, dict):
+        for key in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30"):
+            found += [m.get("cvssData") or {} for m in metrics.get(key, [])]
+    for d in found:
+        if d.get("baseScore") is not None:
+            return {"cvss": float(d["baseScore"]), "vector": d.get("vectorString", "")}
+    return {}
+
+
+def fetch_scores(cves: list[str], log=print) -> dict:
+    """EPSS for every CVE, CVSS from CISA Vulnrichment, then NVD. Best effort: a failure logs and skips."""
+    scores: dict[str, dict] = {c: {} for c in cves}
+    for i in range(0, len(cves), 100):
+        batch = cves[i:i + 100]
+        try:
+            for d in _get_json(EPSS_URL + ",".join(batch)).get("data", []):
+                if d.get("cve") in scores:
+                    scores[d["cve"]].update(epss=float(d["epss"]), percentile=float(d["percentile"]))
+        except (OSError, ValueError) as e:
+            log(f"weekly-report: EPSS not available: {e}")
+
+    def vulnrichment(cve):
+        year, num = cve.split("-")[1:3]
+        try:
+            j = _get_json(VULNRICHMENT_URL.format(year=year, bucket=int(num) // 1000, cve=cve), timeout=20)
+        except (OSError, ValueError):
+            return cve, {}
+        out = {}
+        for adp in j.get("containers", {}).get("adp", []):
+            if "cvss" not in out:
+                out.update(_cvss_from(adp.get("metrics", [])))
+            for m in adp.get("metrics", []):
+                opts = (m.get("other") or {}).get("content", {}).get("options", [])
+                if any((o or {}).get("Exploitation") == "active" for o in opts):
+                    out["kev"] = True
+        return cve, out
+
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        for cve, got in pool.map(vulnrichment, cves):
+            scores[cve].update(got)
+
+    missing = [c for c in cves if "cvss" not in scores[c]]
+    for n, cve in enumerate(missing[:NVD_MAX]):
+        if n:
+            time.sleep(NVD_PAUSE)
+        try:
+            vulns = _get_json(NVD_URL + cve).get("vulnerabilities", [])
+        except (OSError, ValueError) as e:
+            log(f"weekly-report: NVD not available, stopped after {n} lookups: {e}")
+            break
+        if vulns:
+            scores[cve].update(_cvss_from(vulns[0].get("cve", {}).get("metrics", {})))
+    have = sum(1 for s in scores.values() if "cvss" in s)
+    log(f"weekly-report: scores: EPSS {sum(1 for s in scores.values() if 'epss' in s)}/{len(cves)}, "
+        f"CVSS {have}/{len(cves)}")
+    return scores
+
+
+def build(repo: Path, from_ref: str | None, to_ref: str | None, scores: dict | None = None,
+          fetch: bool = False) -> Report:
     git = Git(repo)
     try:
         if not from_ref or not to_ref:
@@ -306,9 +419,11 @@ def build(repo: Path, from_ref: str | None, to_ref: str | None) -> Report:
                 rows.setdefault(cve, Row(cve)).patches.extend(patches)
 
         ordered = sorted(rows.values(), key=lambda r: (r.added, r.cve), reverse=True)
+        if scores is None:
+            scores = fetch_scores([r.cve for r in ordered], log=lambda m: print(m, file=sys.stderr)) if fetch else {}
         return Report(from_ref, to_ref, from_sha, to_sha, ref_date(git, from_ref, from_sha),
                       ref_date(git, to_ref, to_sha), ordered, per_series, series, left_out,
-                      candidates(git, to_sha, ordered))
+                      candidates(git, to_sha, ordered, scores))
     finally:
         git.close()
 
@@ -364,10 +479,28 @@ def render_list(rep: Report) -> str:
     return "\n".join(out) + "\n"
 
 
-# scripts/weekly-highlights.py replaces the text between these markers with the AI picks,
-# and the line with AI_NOTE with who chose them.
+# scripts/weekly-highlights.py replaces the text between these markers with the AI text
+# (title and intro, highlights), and the line with AI_NOTE with who wrote them.
 AI_START, AI_END, AI_NOTE = "<!-- ai-highlights -->", "<!-- /ai-highlights -->", "<!-- ai-note -->"
+INTRO_START, INTRO_END = "<!-- ai-intro -->", "<!-- /ai-intro -->"
 HIGHLIGHTS = 5
+
+# Title and intro when the AI step does not run. The ISO week picks one, so the post changes every week.
+INTROS = [
+    ("{total} kernel security fixes this week",
+     "Another week, another round of kernel fixes. Between {start} and {end}, {total} security fixes "
+     "arrived in Armbian kernels: {per}."),
+    ("This week in kernel security: {total} fixes",
+     "Your Armbian kernel got {total} security fixes between {start} and {end}: {per}."),
+    ("{total} fixes to keep your kernel safe",
+     "The Linux kernel community kept busy. From {start} to {end}, Armbian picked up {total} of their "
+     "security fixes: {per}."),
+    ("Kernel update: {total} security fixes",
+     "Good news for your board: {total} kernel security fixes landed between {start} and {end}: {per}."),
+    ("{total} security fixes for your Armbian kernel",
+     "Here is this week's kernel security round-up. Between {start} and {end}, Armbian added {total} "
+     "fixes: {per}."),
+]
 
 
 def fallback_highlights(rep: Report) -> list[str]:
@@ -377,19 +510,32 @@ def fallback_highlights(rep: Report) -> list[str]:
     return [f"- **{c['cve']}**: {esc(c['title']).rstrip('.')} (kernel {', '.join(c['series'])})." for c in picks]
 
 
-def render_post(rep: Report, list_path: str) -> str:
+def facts(rep: Report) -> dict:
+    """The numbers and dates every title and intro must state."""
     per = [f"{rep.per_series[s]} for kernel {s}" for s in rep.series if rep.per_series.get(s)]
-    overlap = " Some fixes apply to more than one kernel." if sum(rep.per_series.values()) > rep.total else ""
+    overlap = sum(rep.per_series.values()) > rep.total
+    return {"total": rep.total, "start": long_date(rep.from_date), "end": long_date(rep.to_date),
+            "per_series": {s: rep.per_series[s] for s in rep.series if rep.per_series.get(s)},
+            "per": " and ".join(per) + (" (some fixes are in both)" if overlap and len(per) == 2 else
+                                        " (some fixes are in more than one)" if overlap else "") if per else "none",
+            "overlap": overlap}
+
+
+def fallback_intro(rep: Report) -> list[str]:
+    title, text = INTROS[rep.to_date.isocalendar()[1] % len(INTROS)]
+    f = facts(rep)
+    return [f"# {title.format(**f)}", "", text.format(**f)]
+
+
+def render_post(rep: Report, list_path: str) -> str:
     full = f"{REPO_URL}/blob/main/{list_path}"
     post = [
-        f"# {rep.total} kernel security fixes this week", "",
-        f"Between {long_date(rep.from_date)} and {long_date(rep.to_date)}, Armbian added "
-        f"{rep.total} kernel security fixes: {' and '.join(per) if per else 'none'}.{overlap}", "",
+        INTRO_START, *fallback_intro(rep), INTRO_END, "",
         "**What you need to do:** install your updates as usual.", "",
         "## Worth knowing about", "",
         AI_START, *fallback_highlights(rep), AI_END, "",
         "## When the fixes arrive", "",
-        "Stable kernels get them with the stable build every Monday. Beta kernels get them with the next "
+        "Stable kernels get them with the stable build **every Monday**. Beta kernels get them with the next "
         "beta build. Vendor kernels are not covered yet.", "",
         "These fixes are for the Linux kernel only. Updates for the rest of the system come from Debian and Ubuntu.", "",
         f"The full list: {full}", "",
@@ -403,22 +549,11 @@ def render_post(rep: Report, list_path: str) -> str:
     if rep.left_out:
         body.append(f"- Left out: {', '.join(rep.left_out)}. No Armbian config builds "
                     f"{'this series' if len(rep.left_out) == 1 else 'these series'} from the stable tree.")
-    body.append(f"- Highlights: the {HIGHLIGHTS} top keyword matches; the AI step did not run. {AI_NOTE}")
+    body.append(f"- Post: fixed wording and the {HIGHLIGHTS} top-ranked fixes; the AI step did not run. {AI_NOTE}")
     body += ["", "Do not merge without review. Nothing is published automatically.", "",
              "## Draft blog post", "",
              "Check the draft, then paste it into Ghost.", "", "---", "",
-             *post, "", "---", "",
-             "## Highlight candidates", "",
-             f"The highlights above are chosen from these fixes. Keyword matches, not a severity rating. "
-             f"KEV-listed (known exploited) fixes come first.", ""]
-    if not rep.candidates:
-        body.append("No fix matched the keywords.")
-    for c in rep.candidates:
-        line = (f"- **{c['cve']}**{' (KEV: known exploited)' if c['kev'] else ''}: {esc(c['title']).rstrip('.')}. "
-                f"Matched: {', '.join(c['matched']) or 'none'}. Fixed in: {', '.join(c['series'])}.")
-        if c["needs_backport"]:
-            line += f" Still needs a backport: {', '.join(c['needs_backport'])}."
-        body.append(line)
+             *post, "", "---"]
     return "\n".join(body) + "\n"
 
 
@@ -440,15 +575,17 @@ def main(argv=None) -> int:
     ap.add_argument("--post", help="the pull request body: draft post and highlight candidates")
     ap.add_argument("--candidates", help="the highlight candidates as JSON, for the AI draft")
     ap.add_argument("--repo", default=".", help="armbian/cve checkout with full history and tags")
+    ap.add_argument("--fetch-scores", action="store_true",
+                    help="rank by EPSS and CVSS from the network (FIRST, CISA Vulnrichment, NVD)")
     args = ap.parse_args(argv)
     try:
-        rep = build(Path(args.repo), args.from_ref, args.to_ref)
+        rep = build(Path(args.repo), args.from_ref, args.to_ref, fetch=args.fetch_scores)
     except ReportError as e:
         print(f"weekly-report: {e}", file=sys.stderr)
         return 1
     list_path = f"docs/weekly/{rep.to_date.isoformat()}.md"
     texts = {args.output: render_list(rep), args.post: render_post(rep, list_path),
-             args.candidates: json.dumps(rep.candidates, indent=1) + "\n"}
+             args.candidates: json.dumps({"facts": facts(rep), "candidates": rep.candidates}, indent=1) + "\n"}
     for path, text in texts.items():
         if path:
             write(path, text)
