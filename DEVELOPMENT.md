@@ -252,7 +252,7 @@ Once merged, the next `run` adds it to `patches/<series>/`, after the clean main
 
 ## Weekly report
 
-`.github/workflows/weekly-report.yml` runs after each successful `weekly-tag`. It opens one PR per weekly tag. The PR adds `docs/weekly/<date>.md`, the full list of fixes new that week. The PR body has a draft blog post and highlight candidates. A person edits the post and pastes it into Ghost. Nothing is merged or published automatically. A rerun updates the same PR. With no new fixes, the job opens no PR.
+`.github/workflows/weekly-report.yml` runs after each successful `weekly-tag`. It opens one PR per weekly tag. The PR adds `docs/weekly/<date>.md`, the full list of fixes new that week. The PR body has a draft blog post, ready to paste into Ghost after review, and the highlight candidates. Nothing is merged or published automatically. A rerun updates the same PR. With no new fixes, the job opens no PR.
 
 ```
 scripts/weekly-report.py --from weekly-2026-12-28 --to weekly-2027-01-04 --output list.md --post body.md
@@ -262,7 +262,7 @@ scripts/weekly-report.py --from weekly-2026-12-28 --to weekly-2027-01-04 --outpu
 - **New fix:** a fix is (series, upstream commit), never a filename: files are renumbered when the set is made again. A CVE is new for a series when it is in the series at `--to`, not at `--from`, and none of its upstream commits was ever in that series at or before `--from`. A fix that left the set and came back is not new.
 - **Added:** when the fix first appeared in git history. A CVE with several patches gets the date of the last one.
 - **Series:** only series that a config in `built-files/index.json` builds from the stable tree. The PR body names the series left out.
-- **Highlights:** up to 15 candidates by keyword, KEV first. Keyword matches are not a severity rating. With the `ANTHROPIC_API_KEY` secret, `scripts/weekly-highlights.py` asks Claude for a draft of up to 5 highlights in the PR body. Without it, or when the API call fails, the PR has no AI draft.
+- **Highlights:** the post names 5 fixes under "Worth knowing about". With the `ANTHROPIC_API_KEY` secret, `scripts/weekly-highlights.py` lets Claude choose them from up to 15 keyword candidates (KEV first) and write one plain item each. Without the secret, or when the API call fails, the post shows the 5 top keyword candidates. The PR body says which of the two it is and lists the candidates. Keyword matches are not a severity rating.
 
 ## Build test
 

@@ -364,6 +364,19 @@ def render_list(rep: Report) -> str:
     return "\n".join(out) + "\n"
 
 
+# scripts/weekly-highlights.py replaces the text between these markers with the AI picks,
+# and the line with AI_NOTE with who chose them.
+AI_START, AI_END, AI_NOTE = "<!-- ai-highlights -->", "<!-- /ai-highlights -->", "<!-- ai-note -->"
+HIGHLIGHTS = 5
+
+
+def fallback_highlights(rep: Report) -> list[str]:
+    """The top keyword candidates: the highlights when the AI step does not run."""
+    picks = rep.candidates[:HIGHLIGHTS] or [
+        {"cve": r.cve, "title": r.patches[0].subject, "series": r.series} for r in rep.rows[:HIGHLIGHTS]]
+    return [f"- **{c['cve']}**: {esc(c['title']).rstrip('.')} (kernel {', '.join(c['series'])})." for c in picks]
+
+
 def render_post(rep: Report, list_path: str) -> str:
     per = [f"{rep.per_series[s]} for kernel {s}" for s in rep.series if rep.per_series.get(s)]
     overlap = " Some fixes apply to more than one kernel." if sum(rep.per_series.values()) > rep.total else ""
@@ -374,8 +387,7 @@ def render_post(rep: Report, list_path: str) -> str:
         f"{rep.total} kernel security fixes: {' and '.join(per) if per else 'none'}.{overlap}", "",
         "**What you need to do:** install your updates as usual.", "",
         "## Worth knowing about", "",
-        "TODO: choose up to 5 fixes from the candidates below. Explain each one in one or two plain sentences.", "",
-        "<!-- ai-highlights -->", "",
+        AI_START, *fallback_highlights(rep), AI_END, "",
         "## When the fixes arrive", "",
         "Stable kernels get them with the stable build every Monday. Beta kernels get them with the next "
         "beta build. Vendor kernels are not covered yet.", "",
@@ -391,12 +403,14 @@ def render_post(rep: Report, list_path: str) -> str:
     if rep.left_out:
         body.append(f"- Left out: {', '.join(rep.left_out)}. No Armbian config builds "
                     f"{'this series' if len(rep.left_out) == 1 else 'these series'} from the stable tree.")
+    body.append(f"- Highlights: the {HIGHLIGHTS} top keyword matches; the AI step did not run. {AI_NOTE}")
     body += ["", "Do not merge without review. Nothing is published automatically.", "",
              "## Draft blog post", "",
-             "Edit this draft, then paste it into Ghost. Keep it under 350 words.", "", "---", "",
+             "Check the draft, then paste it into Ghost.", "", "---", "",
              *post, "", "---", "",
              "## Highlight candidates", "",
-             "Keyword matches, not a severity rating. KEV-listed (known exploited) fixes come first.", ""]
+             f"The highlights above are chosen from these fixes. Keyword matches, not a severity rating. "
+             f"KEV-listed (known exploited) fixes come first.", ""]
     if not rep.candidates:
         body.append("No fix matched the keywords.")
     for c in rep.candidates:

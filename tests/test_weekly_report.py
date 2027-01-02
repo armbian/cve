@@ -157,5 +157,38 @@ class WeeklyReportTest(unittest.TestCase):
         self.assertNotIn("@someone", row)
 
 
+    def test_post_has_highlights_without_the_ai_step(self):
+        self.repo.commit(T0, {"6.18": []}, tag="weekly-2027-01-01")
+        fixes = [fix(n, [f"CVE-{n}"], subject=f"fix a use-after-free {n}") for n in range(1, 8)]
+        self.repo.commit(T0 + DAY, {"6.18": fixes}, tag="weekly-2027-01-08")
+        body = wr.render_post(self.report(), "docs/weekly/2027-01-08.md")
+        block = body.split(wr.AI_START)[1].split(wr.AI_END)[0]
+        self.assertEqual(len([line for line in block.splitlines() if line.startswith("- **CVE-")]), 5)
+        self.assertNotIn("TODO", body)
+        self.assertIn(wr.AI_NOTE, body)
+
+
+_hspec = importlib.util.spec_from_file_location("weekly_highlights", SCRIPT.parent / "weekly-highlights.py")
+wh = importlib.util.module_from_spec(_hspec)
+sys.modules["weekly_highlights"] = wh
+_hspec.loader.exec_module(wh)
+
+
+class HighlightsTest(unittest.TestCase):
+    BODY = ("- Highlights: fallback. <!-- ai-note -->\n\n# Post\n\n<!-- ai-highlights -->\n- **CVE-1**: old\n"
+            "<!-- /ai-highlights -->\n\nRest.\n")
+
+    def test_ai_picks_replace_the_fallback_and_the_note(self):
+        out = wh.apply(self.BODY, "- **CVE-9**: <b>new</b> pick @someone", "claude-test")
+        self.assertNotIn("CVE-1", out)
+        self.assertIn("- **CVE-9**: new pick @\u200bsomeone", out)
+        self.assertIn("- Highlights: chosen and written by claude-test.", out)
+        self.assertTrue(out.endswith("<!-- /ai-highlights -->\n\nRest.\n"))
+
+    def test_missing_markers_raise(self):
+        with self.assertRaises(ValueError):
+            wh.apply("no markers", "- x", "m")
+
+
 if __name__ == "__main__":
     unittest.main()
