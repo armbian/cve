@@ -28,7 +28,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_URL = "https://github.com/armbian/cve"
-SERVICE_URL = "https://www.armbian.com/contact/"  # porting service
 WEEKLY_TAG = re.compile(r"^weekly-(\d{4}-\d{2}-\d{2})$")
 MAX_CANDIDATES = 25  # ranked fixes the AI chooses from
 
@@ -538,11 +537,8 @@ def render_post(rep: Report, list_path: str) -> str:
         AI_START, *fallback_highlights(rep), AI_END, "",
         "## When the fixes arrive", "",
         "Stable kernels get these fixes with the stable build **every Monday**, and beta kernels with the next "
-        "beta build. The fixes cover the Linux kernel only: updates for the rest of the system come from Debian "
+        "beta build. Vendor kernels are not covered yet. The fixes cover the Linux kernel only: updates for the rest of the system come from Debian "
         "and Ubuntu. Thank you to the Linux kernel community, who write, review and backport these fixes.", "",
-        "## Running a vendor kernel?", "",
-        "Vendor kernels from board and chip makers do not get these fixes yet. Armbian can port them to your "
-        f"vendor or custom kernel as a service: [contact us]({SERVICE_URL}).", "",
         f"The full list: {full}",
     ]
     body = [
