@@ -232,7 +232,7 @@
    "CONFIG_XFS_ONLINE_SCRUB_STATS"
   ]
  },
- "armbian_build": "50ad0aad252ab66fdde9df3a9cb590ef9ce63489",
+ "armbian_build": "c160f7b06fa642813d90d6467973a1d97b2c2493",
  "checked": {
   "6.1--linux-imx8ulp-vendor--arm64": {
    "checker": "b2acfd4f8fba4e91996224b29c992cf83be30904",

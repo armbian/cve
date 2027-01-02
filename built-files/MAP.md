@@ -8,7 +8,7 @@ armbian/build, <https://github.armbian.com/image-info.json>, `series:` in `fastt
 | Step | Configs | Meaning |
 |---|---|---|
 | files in `config/kernel/` | 139 | every kernel config in armbian/build |
-| used by at least one board | 110 | `LINUXCONFIG` of a board/branch entry in `image-info.json` (438 boards) |
+| used by at least one board | 110 | `LINUXCONFIG` of a board/branch entry in `image-info.json` (439 boards) |
 | on a series this repository follows | 75 | 6.1, 6.12, 6.18, 7.3 |
 | with a list of built files | 75 | `built-files/<series>--<config>--<arch>.txt.xz` |
 
@@ -137,7 +137,7 @@ No patch set exists for these series, so no list is made.
 | 7.4 | `linux-realtek-rtd129x-edge` | arm64 | stable | 2 |
 | 7.4 | `linux-rockchip-edge` | armhf | stable | 3 |
 | 7.4 | `linux-rockchip64-bleedingedge` | arm64 | stable | 1 |
-| 7.4 | `linux-rockchip64-edge` | arm64 | stable | 155 |
+| 7.4 | `linux-rockchip64-edge` | arm64 | stable | 156 |
 | 7.4 | `linux-s5p6818-edge` | arm64 | stable | 3 |
 | 7.4 | `linux-sc8280xp-edge` | arm64 | stable | 3 |
 | 7.4 | `linux-spacemit-edge` | riscv64 | jmontleon/kernel-ark fedora-7.4.y-riscv-omni. | 2 |
