@@ -252,7 +252,7 @@ Once merged, the next `run` adds it to `patches/<series>/`, after the clean main
 
 ## Weekly report
 
-`.github/workflows/weekly-report.yml` runs after each successful `weekly-tag`. It opens one PR per weekly tag. The PR adds `docs/weekly/<date>.md`, the full list of fixes new that week. It also adds `docs/weekly/<date>-post.md`, the blog post. Edit the post in the PR. After the merge, `.github/workflows/weekly-post.yml` sends it to Ghost as a draft (`scripts/ghost-post.py`), and a person publishes it there. A rerun of the report keeps the branch when a person has committed to it. Nothing is merged or published automatically. A rerun updates the same PR. With no new fixes, the job opens no PR.
+`.github/workflows/weekly-report.yml` runs after each successful `weekly-tag`. It opens one PR per weekly tag with `docs/weekly/<date>.md`, the full list of fixes new that week, and `docs/weekly/<date>-post.md`, the blog post, and merges it at once. The merge starts `.github/workflows/weekly-post.yml`, which sends the post to Ghost as a draft (`scripts/ghost-post.py`). Edit and publish the post in Ghost. The merge needs the `ACCESS_TOKEN_ARMBIANWORKER` secret, and happens only when the PR changes nothing outside `docs/weekly/`. With no new fixes, the job opens no PR.
 
 ```
 scripts/weekly-report.py --from weekly-2026-12-28 --to weekly-2027-01-04 --output list.md --post body.md
