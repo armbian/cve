@@ -109,7 +109,8 @@ jobs:
           cp "$RUNNER_TEMP/post.md" "$POST"
           git checkout -q -B "$br"
           git add -- "$LIST" "$POST"
-          git commit -q -m "$title" -m "[skip ci]"
+          # No [skip ci]: the squash merge keeps it, and weekly-post would not run.
+          git commit -q -m "$title"
           git push -q --force origin "$br"
           pr=$(gh pr list --head "$br" --state open --json number --jq '.[0].number // empty')
           if [ -n "$pr" ]; then

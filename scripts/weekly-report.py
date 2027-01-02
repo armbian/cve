@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_URL = "https://github.com/armbian/cve"
+CVE_URL = "https://www.cve.org/CVERecord?id={cve}"
 WEEKLY_TAG = re.compile(r"^weekly-(\d{4}-\d{2}-\d{2})$")
 MAX_CANDIDATES = 25  # ranked fixes the AI chooses from
 
@@ -438,6 +439,10 @@ def esc(text: str) -> str:
     return text.replace("@", "@\u200b")
 
 
+def cve_link(cve: str) -> str:
+    return f"[{cve}]({CVE_URL.format(cve=cve)})"
+
+
 def long_date(d) -> str:
     if isinstance(d, (int, float)):
         d = dt.datetime.fromtimestamp(d, dt.timezone.utc).date()
@@ -473,7 +478,7 @@ def render_list(rep: Report) -> str:
         out += ["| CVE | Fix | Kernel | Added |", "|---|---|---|---|"]
         for r in rep.rows:
             subjects = "; ".join(dict.fromkeys(esc(p.subject) for p in r.patches))
-            out.append(f"| {r.cve} | {subjects} | {kernel_cell(rep, r)} | {long_date(r.added)} |")
+            out.append(f"| {cve_link(r.cve)} | {subjects} | {kernel_cell(rep, r)} | {long_date(r.added)} |")
     else:
         out.append("No new fixes.")
     return "\n".join(out) + "\n"
@@ -507,7 +512,7 @@ def fallback_highlights(rep: Report) -> list[str]:
     """The top keyword candidates: the highlights when the AI step does not run."""
     picks = rep.candidates[:HIGHLIGHTS] or [
         {"cve": r.cve, "title": r.patches[0].subject, "series": r.series} for r in rep.rows[:HIGHLIGHTS]]
-    return [f"- **{c['cve']}**: {esc(c['title']).rstrip('.')} (kernel {', '.join(c['series'])})." for c in picks]
+    return [f"- **{cve_link(c['cve'])}**: {esc(c['title']).rstrip('.')} (kernel {', '.join(c['series'])})." for c in picks]
 
 
 def facts(rep: Report) -> dict:
