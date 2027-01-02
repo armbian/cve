@@ -3,7 +3,8 @@
 
 Creates the post, or updates it while it is still a draft. A published or
 scheduled post is never changed. The slug is fixed per date, so a rerun
-updates the same draft. Needs the markdown package for the HTML.
+updates the same draft. A new draft gets a cover from docs/cover-images/,
+picked by ISO week. Needs the markdown package for the HTML.
 
 Environment: GHOST_ADMIN_URL (the site, e.g. https://blog.example.com) and
 GHOST_ADMIN_KEY (the Admin API key of a custom integration, "id:secret").
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import datetime as dt
 import hashlib
 import hmac
 import json
@@ -27,6 +29,16 @@ from pathlib import Path
 SLUG = "kernel-security-{date}"
 TAGS = ["Security"]
 DATE_IN_NAME = re.compile(r"(\d{4}-\d{2}-\d{2})-post\.md$")
+COVERS = Path(__file__).resolve().parent.parent / "docs" / "cover-images"
+COVER_ALT = "Abstract security illustration in Armbian red"
+
+
+def cover_for(date: str, covers: Path = COVERS) -> Path | None:
+    """The cover of a report date: ISO week modulo the number of covers."""
+    files = sorted(covers.glob("cover-*.jpg"))
+    if not files:
+        return None
+    return files[dt.date.fromisoformat(date).isocalendar()[1] % len(files)]
 
 
 class GhostError(Exception):
@@ -90,13 +102,34 @@ class Ghost:
         except urllib.error.URLError as e:
             raise GhostError(f"{method} {path}: {e.reason}") from e
 
-    def upsert_draft(self, slug: str, post: dict) -> tuple[str, dict]:
-        """Create the draft, or update it while it is a draft. Returns (what happened, post)."""
+    def upload(self, image: Path) -> str:
+        """Upload an image; returns its Ghost URL."""
+        boundary = "----armbian" + hashlib.sha1(image.name.encode()).hexdigest()[:16]
+        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="purpose"\r\n\r\nimage\r\n'.encode(),
+                 f'--{boundary}\r\nContent-Disposition: form-data; name="ref"\r\n\r\n{image.name}\r\n'.encode(),
+                 (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{image.name}"\r\n'
+                  f'Content-Type: image/jpeg\r\n\r\n').encode() + image.read_bytes() + b"\r\n",
+                 f"--{boundary}--\r\n".encode()]
+        req = urllib.request.Request(
+            self.api + "/images/upload/", method="POST", data=b"".join(parts),
+            headers={"Authorization": f"Ghost {token(self.key)}", "Accept-Version": "v5.0",
+                     "Content-Type": f"multipart/form-data; boundary={boundary}", "User-Agent": "armbian-cve-weekly-report"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as f:
+                return json.load(f)["images"][0]["url"]
+        except (urllib.error.URLError, KeyError, IndexError, ValueError) as e:
+            raise GhostError(f"image upload failed: {e}") from e
+
+    def upsert_draft(self, slug: str, post: dict, cover: Path | None = None) -> tuple[str, dict]:
+        """Create the draft, or update it while it is a draft. Returns (what happened, post).
+        A cover is uploaded only when the draft has none: an editor's choice in Ghost stays."""
         found = self.request("GET", f"/posts/slug/{slug}/?formats=html")
-        if found and found.get("posts"):
-            old = found["posts"][0]
-            if old.get("status") != "draft":
-                return f"kept: the post is already {old.get('status')}", old
+        old = found["posts"][0] if found and found.get("posts") else None
+        if old and old.get("status") != "draft":
+            return f"kept: the post is already {old.get('status')}", old
+        if cover and not (old or {}).get("feature_image"):
+            post = dict(post, feature_image=self.upload(cover), feature_image_alt=COVER_ALT)
+        if old:
             post = dict(post, updated_at=old["updated_at"])
             got = self.request("PUT", f"/posts/{old['id']}/?source=html", {"posts": [post]})
             return "updated the draft", got["posts"][0]
@@ -125,13 +158,14 @@ def main(argv=None) -> int:
     try:
         post = build_post(path.read_text())
         if args.dry_run:
-            print(json.dumps({"slug": slug, **post}, indent=1))
+            cover = cover_for(m.group(1))
+            print(json.dumps({"slug": slug, "cover": cover.name if cover else None, **post}, indent=1))
             return 0
         url, key = os.environ.get("GHOST_ADMIN_URL"), os.environ.get("GHOST_ADMIN_KEY")
         if not url or not key:
             print("::notice::ghost-post: GHOST_ADMIN_URL or GHOST_ADMIN_KEY is not set: nothing sent")
             return 0
-        what, got = Ghost(url, key).upsert_draft(slug, post)
+        what, got = Ghost(url, key).upsert_draft(slug, post, cover_for(m.group(1)))
     except GhostError as e:
         print(f"ghost-post: {e}", file=sys.stderr)
         return 1
