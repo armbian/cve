@@ -1,0 +1,52 @@
+name: weekly-post
+
+# A merged weekly report post (docs/weekly/<date>-post.md) becomes a draft in Ghost
+# (scripts/ghost-post.py). A person publishes it in Ghost. A published post is never changed.
+# Needs the GHOST_ADMIN_URL and GHOST_ADMIN_KEY secrets (a Ghost custom integration).
+on:
+  push:
+    branches: [main]
+    paths: ["docs/weekly/*-post.md"]
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Report date (YYYY-MM-DD): send docs/weekly/<date>-post.md again"
+        required: true
+
+concurrency:
+  group: weekly-post
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Send the posts to Ghost as drafts
+        env:
+          GHOST_ADMIN_URL: ${{ secrets.GHOST_ADMIN_URL }}
+          GHOST_ADMIN_KEY: ${{ secrets.GHOST_ADMIN_KEY }}
+          # Inputs go through env, never straight into the script.
+          DATE: ${{ inputs.date }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -n "${DATE:-}" ]; then
+            [[ "$DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "::error::date must be YYYY-MM-DD"; exit 1; }
+            files="docs/weekly/${DATE}-post.md"
+          else
+            files=$(git diff --name-only --diff-filter=AM "${BEFORE:-HEAD~1}" HEAD -- 'docs/weekly/*-post.md' 2>/dev/null ||
+                    git diff --name-only --diff-filter=AM HEAD~1 HEAD -- 'docs/weekly/*-post.md')
+          fi
+          [ -n "$files" ] || { echo "No post changed."; exit 0; }
+          pip install --quiet markdown
+          for f in $files; do
+            python3 scripts/ghost-post.py "$f" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
