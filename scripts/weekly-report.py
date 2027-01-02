@@ -515,6 +515,22 @@ def fallback_highlights(rep: Report) -> list[str]:
     return [f"- **{cve_link(c['cve'])}**: {esc(c['title']).rstrip('.')} (kernel {', '.join(c['series'])})." for c in picks]
 
 
+def date_range(a: dt.date, b: dt.date) -> str:
+    """December 21–28, 2026 / December 28, 2026 – January 4, 2027 / November 30 – December 7, 2026."""
+    if (a.year, a.month) == (b.year, b.month):
+        return f"{a:%B} {a.day}–{b.day}, {b.year}"
+    if a.year == b.year:
+        return f"{a:%B} {a.day} – {b:%B} {b.day}, {b.year}"
+    return f"{long_date(a)} – {long_date(b)}"
+
+
+def excerpt(rep: Report) -> str:
+    """The short subtitle of the Ghost post: facts only, always under Ghost's 300 characters."""
+    per = [f"{rep.per_series[s]} for kernel {s}" for s in rep.series if rep.per_series.get(s)]
+    text = f"{rep.total} kernel security fixes, {date_range(rep.from_date, rep.to_date)}"
+    return (f"{text}: {' and '.join(per)}." if per else f"{text}.")[:300]
+
+
 def facts(rep: Report) -> dict:
     """The numbers and dates every title and intro must state."""
     per = [f"{rep.per_series[s]} for kernel {s}" for s in rep.series if rep.per_series.get(s)]
@@ -540,6 +556,7 @@ def render_post_md(rep: Report, list_path: str) -> str:
     """The blog post. The merged file becomes the Ghost draft (scripts/ghost-post.py)."""
     full = f"{REPO_URL}/blob/main/{list_path}"
     post = [
+        f"<!-- excerpt: {excerpt(rep)} -->",
         INTRO_START, *fallback_intro(rep), INTRO_END, "",
         "**What you need to do:** install your updates as usual, with `armbian-upgrade`, the Update Manager, "
         "or automatic updates.", "",

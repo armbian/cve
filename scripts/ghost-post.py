@@ -31,6 +31,7 @@ TAGS = ["Security"]
 DATE_IN_NAME = re.compile(r"(\d{4}-\d{2}-\d{2})-post\.md$")
 COVERS = Path(__file__).resolve().parent.parent / "docs" / "cover-images"
 COVER_ALT = "Abstract security illustration in Armbian red"
+COVER_CAPTION = "Armbian CVE"
 
 
 def cover_for(date: str, covers: Path = COVERS) -> Path | None:
@@ -62,17 +63,36 @@ def token(key: str, now: int | None = None) -> str:
     return (signing + b"." + sig).decode()
 
 
+EXCERPT_MAX = 300  # Ghost's limit for custom_excerpt
+
+
+def short_excerpt(paragraph: str) -> str:
+    """Whole sentences that fit in EXCERPT_MAX; a long first sentence ends at a word, with an ellipsis."""
+    text = re.sub(r"[*_`]", "", " ".join(paragraph.split()))
+    out = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        if len(out) + len(sentence) + 1 > EXCERPT_MAX:
+            break
+        out = f"{out} {sentence}".strip()
+    if not out:
+        out = text[:EXCERPT_MAX - 1].rsplit(" ", 1)[0].rstrip(",;:") + "\u2026"
+    return out
+
+
 def split_post(text: str) -> tuple[str, str, str]:
-    """Title (the first '# ' line), the Markdown body without it, and the first paragraph as excerpt."""
-    text = re.sub(r"<!--.*?-->\n?", "", text, flags=re.S)  # the AI markers
+    """Title (the first '# ' line), the Markdown body without it, and the excerpt: the
+    '<!-- excerpt: ... -->' line of weekly-report.py, else the intro's first sentences."""
+    given = re.search(r"<!--\s*excerpt:\s*(.*?)\s*-->", text, flags=re.S)
+    text = re.sub(r"<!--.*?-->\n?", "", text, flags=re.S)  # the markers
     lines = text.strip().splitlines()
     if not lines or not lines[0].startswith("# "):
         raise GhostError("the post must start with a '# Title' line")
     title = lines[0][2:].strip()
     body = "\n".join(lines[1:]).strip() + "\n"
-    excerpt = next((p.strip() for p in body.split("\n\n") if p.strip() and not p.lstrip().startswith(("#", "-", "*"))), "")
-    excerpt = re.sub(r"[*_`]", "", " ".join(excerpt.split()))
-    return title, body, excerpt[:297] + "..." if len(excerpt) > 300 else excerpt
+    if given:
+        return title, body, short_excerpt(given.group(1))
+    first = next((p for p in body.split("\n\n") if p.strip() and not p.lstrip().startswith(("#", "-", "*"))), "")
+    return title, body, short_excerpt(first)
 
 
 def to_html(markdown_text: str) -> str:
@@ -122,19 +142,25 @@ class Ghost:
 
     def upsert_draft(self, slug: str, post: dict, cover: Path | None = None) -> tuple[str, dict]:
         """Create the draft, or update it while it is a draft. Returns (what happened, post).
-        A cover is uploaded only when the draft has none: an editor's choice in Ghost stays."""
+        The cover and its caption are set only when the draft has none: an editor's choice in Ghost stays."""
         found = self.request("GET", f"/posts/slug/{slug}/?formats=html")
         old = found["posts"][0] if found and found.get("posts") else None
         if old and old.get("status") != "draft":
             return f"kept: the post is already {old.get('status')}", old
+        added = []
         if cover and not (old or {}).get("feature_image"):
             post = dict(post, feature_image=self.upload(cover), feature_image_alt=COVER_ALT)
+            added.append(f"cover {cover.name}")
+        if not (old or {}).get("feature_image_caption"):
+            post = dict(post, feature_image_caption=COVER_CAPTION)
+            added.append("caption")
+        extra = f" ({', '.join(added)})" if added else ""
         if old:
             post = dict(post, updated_at=old["updated_at"])
             got = self.request("PUT", f"/posts/{old['id']}/?source=html", {"posts": [post]})
-            return "updated the draft", got["posts"][0]
+            return "updated the draft" + extra, got["posts"][0]
         got = self.request("POST", "/posts/?source=html", {"posts": [dict(post, slug=slug)]})
-        return "created a draft", got["posts"][0]
+        return "created a draft" + extra, got["posts"][0]
 
 
 def build_post(text: str, html: str | None = None) -> dict:
