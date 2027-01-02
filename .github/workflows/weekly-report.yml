@@ -92,7 +92,7 @@ jobs:
           git config --global user.email "78210198+armbianworker@users.noreply.github.com"
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           # One branch per report date: a rerun updates the same pull request.
-          br="weekly-report/${DATE}"
+          br="report/weekly-${DATE}"  # not weekly-report/ or weekly/: those names are branches
           title="Weekly kernel security report: ${DATE}"
           mkdir -p "$(dirname "$LIST")"
           cp "$RUNNER_TEMP/list.md" "$LIST"
