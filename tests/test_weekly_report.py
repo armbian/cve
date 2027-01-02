@@ -151,7 +151,7 @@ class WeeklyReportTest(unittest.TestCase):
         self.repo.commit(T0 + DAY, {"6.18": [fix(1, ["CVE-1"], subject="x | <b>y</b> [z](http://e) @someone")]},
                          tag="weekly-2027-01-08")
         text = wr.render_list(self.report())
-        row = next(line for line in text.splitlines() if line.startswith("| CVE-1"))
+        row = next(line for line in text.splitlines() if line.startswith("| [CVE-1]"))
         self.assertEqual(row.count(" | "), 3)  # the subject's | does not add a column
         self.assertNotIn("<b>", row)
         self.assertNotIn("[z](", row)
@@ -164,7 +164,7 @@ class WeeklyReportTest(unittest.TestCase):
         self.repo.commit(T0 + DAY, {"6.18": fixes}, tag="weekly-2027-01-08")
         body = wr.render_post(self.report(), "docs/weekly/2027-01-08.md")
         block = body.split(wr.AI_START)[1].split(wr.AI_END)[0]
-        self.assertEqual(len([line for line in block.splitlines() if line.startswith("- **CVE-")]), 5)
+        self.assertEqual(len([line for line in block.splitlines() if line.startswith("- **[CVE-")]), 5)
         self.assertNotIn("TODO", body)
         self.assertIn(wr.AI_NOTE, body)
 
@@ -186,7 +186,7 @@ class WeeklyReportTest(unittest.TestCase):
         c2 = next(c for c in rep.candidates if c["cve"] == "CVE-2")
         self.assertEqual((c2["attack"], c2["impact"], c2["estimate"]), ("remote", "memory corruption", 9.0))
         block = wr.render_post(rep, "docs/weekly/2027-01-08.md").split(wr.AI_START)[1].split(wr.AI_END)[0]
-        self.assertEqual([line.split("**")[1] for line in block.splitlines() if line.startswith("- **")],
+        self.assertEqual([line.split("[")[1].split("]")[0] for line in block.splitlines() if line.startswith("- **")],
                          ["CVE-1", "CVE-3", "CVE-2", "CVE-4"])
 
     def test_fetch_scores_reads_epss_vulnrichment_and_nvd(self):
@@ -236,7 +236,7 @@ class HighlightsTest(unittest.TestCase):
         out = wh.apply(self.BODY, intro, highlights, "claude-test")
         self.assertIn("# A calm week: 12 kernel fixes", out)
         self.assertNotIn("Old intro", out)
-        self.assertIn("- **CVE-7**: pick 7 @\u200bsomeone", out)
+        self.assertIn("- **[CVE-7](https://www.cve.org/CVERecord?id=CVE-7)**: pick 7 @\u200bsomeone", out)
         self.assertNotIn("CVE-99", out)  # not a candidate
         self.assertEqual(len(highlights), 5)
         self.assertIn("- Post: title and intro and the 5 highlights written by claude-test.", out)

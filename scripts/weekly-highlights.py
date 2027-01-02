@@ -25,6 +25,7 @@ from pathlib import Path
 AI_START, AI_END, AI_NOTE = "<!-- ai-highlights -->", "<!-- /ai-highlights -->", "<!-- ai-note -->"
 INTRO_START, INTRO_END = "<!-- ai-intro -->", "<!-- /ai-intro -->"
 DEFAULT_MODEL = "claude-opus-5-6"
+CVE_URL = "https://www.cve.org/CVERecord?id={cve}"
 HIGHLIGHTS = 5
 
 SYSTEM = """You write the weekly kernel security post for the Armbian blog. Readers are everyday people who run Linux on small boards at home: hobbyists, makers, families. They are not kernel developers.
@@ -97,7 +98,7 @@ def validate(reply: dict, facts: dict, candidates: list[dict]) -> tuple[list[str
         text = clean(h.get("text", ""), 500)
         if cve in known and cve not in seen and text:
             seen.add(cve)
-            lines.append(f"- **{cve}**: {text}")
+            lines.append(f"- **[{cve}]({CVE_URL.format(cve=cve)})**: {text}")
     want = min(HIGHLIGHTS, len(candidates))
     return intro_lines, (lines[:HIGHLIGHTS] if len(lines) >= want else None)
 
