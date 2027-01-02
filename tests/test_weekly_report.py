@@ -305,7 +305,7 @@ class GhostPostTest(unittest.TestCase):
     def test_creates_a_draft_with_a_fixed_slug(self):
         g, calls = self._ghost(None)
         what, _ = g.upsert_draft("kernel-security-2027-01-08", gp.build_post(self.POST, html="<p>x</p>"))
-        self.assertEqual(what, "created a draft")
+        self.assertEqual(what, "created a draft (caption)")
         method, path, data = calls[-1]
         self.assertEqual((method, path), ("POST", "/posts/?source=html"))
         self.assertEqual(data["posts"][0]["status"], "draft")
@@ -314,7 +314,7 @@ class GhostPostTest(unittest.TestCase):
     def test_updates_a_draft_but_never_a_published_post(self):
         g, calls = self._ghost({"id": "p1", "status": "draft", "updated_at": "T"})
         what, _ = g.upsert_draft("s", gp.build_post(self.POST, html="<p>x</p>"))
-        self.assertEqual(what, "updated the draft")
+        self.assertEqual(what, "updated the draft (caption)")
         self.assertEqual(calls[-1][:2], ("PUT", "/posts/p1/?source=html"))
         self.assertEqual(calls[-1][2]["posts"][0]["updated_at"], "T")
         g, calls = self._ghost({"id": "p1", "status": "published", "updated_at": "T"})
@@ -337,11 +337,14 @@ class GhostPostTest(unittest.TestCase):
         g.upsert_draft("s", gp.build_post(self.POST, html="<p>x</p>"), Path("cover-03.jpg"))
         self.assertIn(("UPLOAD", "cover-03.jpg", None), calls)
         self.assertEqual(calls[-1][2]["posts"][0]["feature_image"], "https://blog.example/c.jpg")
-        g, calls = self._ghost({"id": "p1", "status": "draft", "updated_at": "T", "feature_image": "https://chosen"})
+        self.assertEqual(calls[-1][2]["posts"][0]["feature_image_caption"], "Armbian CVE")
+        g, calls = self._ghost({"id": "p1", "status": "draft", "updated_at": "T", "feature_image": "https://chosen",
+                                "feature_image_caption": "An editor's caption"})
         g.upload = lambda path: calls.append(("UPLOAD", path.name, None)) or "x"
         g.upsert_draft("s", gp.build_post(self.POST, html="<p>x</p>"), Path("cover-03.jpg"))
         self.assertNotIn("UPLOAD", [c[0] for c in calls])
         self.assertNotIn("feature_image", calls[-1][2]["posts"][0])
+        self.assertNotIn("feature_image_caption", calls[-1][2]["posts"][0])
 
     def test_without_secrets_nothing_is_sent(self):
         with tempfile.TemporaryDirectory() as d:

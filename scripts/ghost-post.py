@@ -31,6 +31,7 @@ TAGS = ["Security"]
 DATE_IN_NAME = re.compile(r"(\d{4}-\d{2}-\d{2})-post\.md$")
 COVERS = Path(__file__).resolve().parent.parent / "docs" / "cover-images"
 COVER_ALT = "Abstract security illustration in Armbian red"
+COVER_CAPTION = "Armbian CVE"
 
 
 def cover_for(date: str, covers: Path = COVERS) -> Path | None:
@@ -122,19 +123,25 @@ class Ghost:
 
     def upsert_draft(self, slug: str, post: dict, cover: Path | None = None) -> tuple[str, dict]:
         """Create the draft, or update it while it is a draft. Returns (what happened, post).
-        A cover is uploaded only when the draft has none: an editor's choice in Ghost stays."""
+        The cover and its caption are set only when the draft has none: an editor's choice in Ghost stays."""
         found = self.request("GET", f"/posts/slug/{slug}/?formats=html")
         old = found["posts"][0] if found and found.get("posts") else None
         if old and old.get("status") != "draft":
             return f"kept: the post is already {old.get('status')}", old
+        added = []
         if cover and not (old or {}).get("feature_image"):
             post = dict(post, feature_image=self.upload(cover), feature_image_alt=COVER_ALT)
+            added.append(f"cover {cover.name}")
+        if not (old or {}).get("feature_image_caption"):
+            post = dict(post, feature_image_caption=COVER_CAPTION)
+            added.append("caption")
+        extra = f" ({', '.join(added)})" if added else ""
         if old:
             post = dict(post, updated_at=old["updated_at"])
             got = self.request("PUT", f"/posts/{old['id']}/?source=html", {"posts": [post]})
-            return "updated the draft", got["posts"][0]
+            return "updated the draft" + extra, got["posts"][0]
         got = self.request("POST", "/posts/?source=html", {"posts": [dict(post, slug=slug)]})
-        return "created a draft", got["posts"][0]
+        return "created a draft" + extra, got["posts"][0]
 
 
 def build_post(text: str, html: str | None = None) -> dict:
