@@ -159,6 +159,16 @@ class WeeklyReportTest(unittest.TestCase):
         self.assertNotIn("@someone", row)
 
 
+    def test_post_excerpt_is_short_and_factual(self):
+        self.repo.commit(T0, {"6.12": [], "6.18": []}, tag="weekly-2027-01-01")
+        self.repo.commit(T0 + DAY, {"6.12": [fix(1, ["CVE-1"])], "6.18": [fix(1, ["CVE-1"]), fix(2, ["CVE-2"])]},
+                         tag="weekly-2027-01-08")
+        rep = self.report()
+        self.assertEqual(wr.excerpt(rep), "2 kernel security fixes, January 1\u20138, 2027: 1 for kernel 6.12 and 2 for kernel 6.18.")
+        self.assertIn(f"<!-- excerpt: {wr.excerpt(rep)} -->", wr.render_post_md(rep, "docs/weekly/2027-01-08.md"))
+        self.assertEqual(wr.date_range(dt.date(2026, 12, 28), dt.date(2027, 1, 4)), "December 28, 2026 \u2013 January 4, 2027")
+        self.assertEqual(wr.date_range(dt.date(2026, 11, 30), dt.date(2026, 12, 7)), "November 30 \u2013 December 7, 2026")
+
     def test_post_has_highlights_without_the_ai_step(self):
         self.repo.commit(T0, {"6.18": []}, tag="weekly-2027-01-01")
         fixes = [fix(n, [f"CVE-{n}"], subject=f"fix a use-after-free {n}") for n in range(1, 8)]
@@ -271,6 +281,16 @@ class GhostPostTest(unittest.TestCase):
     POST = ("<!-- ai-intro -->\n# A calm week: 12 fixes\n\nBetween January 1 and January 8, 12 fixes arrived.\n"
             "<!-- /ai-intro -->\n\n**What you need to do:** update.\n\n## Worth knowing about\n\n"
             "<!-- ai-highlights -->\n- **CVE-1**: a fix.\n<!-- /ai-highlights -->\n")
+
+    def test_excerpt_line_is_used_and_long_intros_end_at_a_sentence(self):
+        _, body, excerpt = gp.split_post("<!-- excerpt: 12 kernel security fixes, January 1\u20138, 2027. -->\n" + self.POST)
+        self.assertEqual(excerpt, "12 kernel security fixes, January 1\u20138, 2027.")
+        self.assertNotIn("excerpt:", body)
+        long = "First sentence here. " + "word " * 80 + "end. Third sentence."
+        self.assertEqual(gp.short_excerpt(long), "First sentence here.")
+        one = gp.short_excerpt("word " * 100)
+        self.assertLessEqual(len(one), 300)
+        self.assertTrue(one.endswith("word\u2026"))
 
     def test_token_is_a_signed_admin_jwt(self):
         import base64, hashlib, hmac

@@ -63,17 +63,36 @@ def token(key: str, now: int | None = None) -> str:
     return (signing + b"." + sig).decode()
 
 
+EXCERPT_MAX = 300  # Ghost's limit for custom_excerpt
+
+
+def short_excerpt(paragraph: str) -> str:
+    """Whole sentences that fit in EXCERPT_MAX; a long first sentence ends at a word, with an ellipsis."""
+    text = re.sub(r"[*_`]", "", " ".join(paragraph.split()))
+    out = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        if len(out) + len(sentence) + 1 > EXCERPT_MAX:
+            break
+        out = f"{out} {sentence}".strip()
+    if not out:
+        out = text[:EXCERPT_MAX - 1].rsplit(" ", 1)[0].rstrip(",;:") + "\u2026"
+    return out
+
+
 def split_post(text: str) -> tuple[str, str, str]:
-    """Title (the first '# ' line), the Markdown body without it, and the first paragraph as excerpt."""
-    text = re.sub(r"<!--.*?-->\n?", "", text, flags=re.S)  # the AI markers
+    """Title (the first '# ' line), the Markdown body without it, and the excerpt: the
+    '<!-- excerpt: ... -->' line of weekly-report.py, else the intro's first sentences."""
+    given = re.search(r"<!--\s*excerpt:\s*(.*?)\s*-->", text, flags=re.S)
+    text = re.sub(r"<!--.*?-->\n?", "", text, flags=re.S)  # the markers
     lines = text.strip().splitlines()
     if not lines or not lines[0].startswith("# "):
         raise GhostError("the post must start with a '# Title' line")
     title = lines[0][2:].strip()
     body = "\n".join(lines[1:]).strip() + "\n"
-    excerpt = next((p.strip() for p in body.split("\n\n") if p.strip() and not p.lstrip().startswith(("#", "-", "*"))), "")
-    excerpt = re.sub(r"[*_`]", "", " ".join(excerpt.split()))
-    return title, body, excerpt[:297] + "..." if len(excerpt) > 300 else excerpt
+    if given:
+        return title, body, short_excerpt(given.group(1))
+    first = next((p for p in body.split("\n\n") if p.strip() and not p.lstrip().startswith(("#", "-", "*"))), "")
+    return title, body, short_excerpt(first)
 
 
 def to_html(markdown_text: str) -> str:
