@@ -1,8 +1,9 @@
 name: weekly-report
 
 # After weekly-tag: the kernel security fixes new this week (scripts/weekly-report.py).
-# Opens one pull request per weekly tag with docs/weekly/<date>.md and, in the body, a
-# draft blog post and highlight candidates. Claude drafts the highlights when the
+# Opens one pull request per weekly tag with docs/weekly/<date>.md and the post
+# docs/weekly/<date>-post.md, and merges it. The merge starts weekly-post, which makes a
+# Ghost draft; a person publishes it there. Claude drafts the highlights when the
 # ANTHROPIC_API_KEY secret is set (scripts/weekly-highlights.py). A rerun updates the same
 # pull request. Nothing is merged or published automatically.
 on:
@@ -85,6 +86,7 @@ jobs:
         if: steps.report.outputs.total != '0'
         env:
           GH_TOKEN: ${{ secrets.ACCESS_TOKEN_ARMBIANWORKER || github.token }}
+          WORKER_TOKEN: ${{ secrets.ACCESS_TOKEN_ARMBIANWORKER }}
           DATE: ${{ steps.report.outputs.date }}
           LIST: ${{ steps.report.outputs.list }}
           POST: ${{ steps.report.outputs.post }}
@@ -118,5 +120,15 @@ jobs:
             url=$(gh pr view "$pr" --json url --jq .url)
           else
             url=$(gh pr create --head "$br" --base main --title "$title" --body-file "$RUNNER_TEMP/body.md")
+          fi
+          # Merge at once: only generated docs/weekly/ files change. The worker token is needed: a merge
+          # made with GITHUB_TOKEN does not start weekly-post. main needs a PR (ruleset): --admin.
+          if [ -z "${WORKER_TOKEN}" ]; then
+            echo "::warning::ACCESS_TOKEN_ARMBIANWORKER is not set: the pull request stays open"
+          elif ! git diff --name-only origin/main...HEAD | grep -qv '^docs/weekly/'; then
+            gh pr merge "$url" --squash --admin --delete-branch --subject "$title"
+            echo "Merged: weekly-post makes the Ghost draft." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::the branch changes files outside docs/weekly/: not merged"
           fi
           echo "${TOTAL} new CVEs. Pull request: ${url}" >> "$GITHUB_STEP_SUMMARY"

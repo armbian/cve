@@ -582,8 +582,8 @@ def render_post(rep: Report, list_path: str) -> str:
         body.append(f"- Left out: {', '.join(rep.left_out)}. No Armbian config builds "
                     f"{'this series' if len(rep.left_out) == 1 else 'these series'} from the stable tree.")
     body.append(f"- Post: fixed wording and the {HIGHLIGHTS} top-ranked fixes; the AI step did not run. {AI_NOTE}")
-    body += ["", f"Review and edit the post in `{post_path(list_path)}`. After the merge, it becomes a **draft** "
-             "in Ghost: someone still publishes it there. Nothing is published automatically.", "",
+    body += ["", f"This pull request merges itself. The post `{post_path(list_path)}` then becomes a **draft** "
+             "in Ghost. Edit and publish it there. Nothing is published automatically.", "",
              "## Blog post", "", "---", "",
              render_post_md(rep, list_path).rstrip("\n"), "", "---"]
     return "\n".join(body) + "\n"
