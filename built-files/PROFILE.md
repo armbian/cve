@@ -1,6 +1,6 @@
 # Armbian kernel config profile
 
-Written by `scripts/config-profile.py` from the full configs in this directory, checked with [kernel-hardening-checker](https://github.com/a13xp0p0v/kernel-hardening-checker) `b2acfd4f8fba` (armbian/build `50ad0aad252a`). Do not edit.
+Written by `scripts/config-profile.py` from the full configs in this directory, checked with [kernel-hardening-checker](https://github.com/a13xp0p0v/kernel-hardening-checker) `b2acfd4f8fba` (armbian/build `c160f7b06fa6`). Do not edit.
 
 Every failed kernel config check falls in one category:
 
