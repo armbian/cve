@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_URL = "https://github.com/armbian/cve"
+SERVICE_URL = "https://www.armbian.com/contact/"  # porting service
 WEEKLY_TAG = re.compile(r"^weekly-(\d{4}-\d{2}-\d{2})$")
 MAX_CANDIDATES = 25  # ranked fixes the AI chooses from
 
@@ -531,15 +532,18 @@ def render_post(rep: Report, list_path: str) -> str:
     full = f"{REPO_URL}/blob/main/{list_path}"
     post = [
         INTRO_START, *fallback_intro(rep), INTRO_END, "",
-        "**What you need to do:** install your updates as usual.", "",
+        "**What you need to do:** install your updates as usual, with `armbian-upgrade`, the Update Manager, "
+        "or automatic updates.", "",
         "## Worth knowing about", "",
         AI_START, *fallback_highlights(rep), AI_END, "",
         "## When the fixes arrive", "",
-        "Stable kernels get them with the stable build **every Monday**. Beta kernels get them with the next "
-        "beta build. Vendor kernels are not covered yet.", "",
-        "These fixes are for the Linux kernel only. Updates for the rest of the system come from Debian and Ubuntu.", "",
-        f"The full list: {full}", "",
-        "Thank you to the Linux kernel community, who write, review and backport these fixes.",
+        "Stable kernels get these fixes with the stable build **every Monday**, and beta kernels with the next "
+        "beta build. The fixes cover the Linux kernel only: updates for the rest of the system come from Debian "
+        "and Ubuntu. Thank you to the Linux kernel community, who write, review and backport these fixes.", "",
+        "## Running a vendor kernel?", "",
+        "Vendor kernels from board and chip makers do not get these fixes yet. Armbian can port them to your "
+        f"vendor or custom kernel as a service: [contact us]({SERVICE_URL}).", "",
+        f"The full list: {full}",
     ]
     body = [
         f"Weekly kernel security report: {long_date(rep.from_date)} to {long_date(rep.to_date)}.", "",
