@@ -252,7 +252,7 @@ Once merged, the next `run` adds it to `patches/<series>/`, after the clean main
 
 ## Weekly report
 
-`.github/workflows/weekly-report.yml` runs after each successful `weekly-tag`. It opens one PR per weekly tag. The PR adds `docs/weekly/<date>.md`, the full list of fixes new that week. The PR body has a draft blog post, ready to paste into Ghost after review, and the highlight candidates. Nothing is merged or published automatically. A rerun updates the same PR. With no new fixes, the job opens no PR.
+`.github/workflows/weekly-report.yml` runs after each successful `weekly-tag`. It opens one PR per weekly tag. The PR adds `docs/weekly/<date>.md`, the full list of fixes new that week. It also adds `docs/weekly/<date>-post.md`, the blog post. Edit the post in the PR. After the merge, `.github/workflows/weekly-post.yml` sends it to Ghost as a draft (`scripts/ghost-post.py`), and a person publishes it there. A rerun of the report keeps the branch when a person has committed to it. Nothing is merged or published automatically. A rerun updates the same PR. With no new fixes, the job opens no PR.
 
 ```
 scripts/weekly-report.py --from weekly-2026-12-28 --to weekly-2027-01-04 --output list.md --post body.md
@@ -264,6 +264,7 @@ scripts/weekly-report.py --from weekly-2026-12-28 --to weekly-2027-01-04 --outpu
 - **Series:** only series that a config in `built-files/index.json` builds from the stable tree. The PR body names the series left out.
 - **Post:** with the `ANTHROPIC_API_KEY` secret, `scripts/weekly-highlights.py` lets Claude write a new title and intro each week and choose the 5 most critical fixes for "Worth knowing about". The script checks the reply: the intro must state the exact counts and dates, and each highlight must name a ranked CVE. Without the secret, or when a check fails, the post uses one of five fixed intros (by week number) and the 5 top-ranked fixes.
 - **Rank:** `--fetch-scores` reads EPSS (FIRST) for every new CVE and CVSS from CISA Vulnrichment, then NVD. KEV comes first, then CVSS. A CVE without CVSS, the usual case in its first week, gets an estimate from the commit text: how it is reached (remote, local unprivileged) and what it does (memory corruption, information leak, crash, memory leak). The EPSS percentile adds up to 2 points. The top 25 go to Claude. A failed fetch only removes that signal.
+- **Ghost:** needs the secrets `GHOST_ADMIN_URL` (the site) and `GHOST_ADMIN_KEY` (Admin API key of a custom integration: Ghost Admin, Settings, Integrations). The slug is `kernel-security-<date>`: a rerun updates the same draft. A published or scheduled post is never changed. Manual dispatch with a date sends that post again. Without the secrets, nothing is sent.
 
 ## Build test
 

@@ -527,7 +527,12 @@ def fallback_intro(rep: Report) -> list[str]:
     return [f"# {title.format(**f)}", "", text.format(**f)]
 
 
-def render_post(rep: Report, list_path: str) -> str:
+def post_path(list_path: str) -> str:
+    return list_path[:-len(".md")] + "-post.md"
+
+
+def render_post_md(rep: Report, list_path: str) -> str:
+    """The blog post. The merged file becomes the Ghost draft (scripts/ghost-post.py)."""
     full = f"{REPO_URL}/blob/main/{list_path}"
     post = [
         INTRO_START, *fallback_intro(rep), INTRO_END, "",
@@ -539,8 +544,13 @@ def render_post(rep: Report, list_path: str) -> str:
         "Stable kernels get these fixes with the stable build **every Monday**, and beta kernels with the next "
         "beta build. Vendor kernels are not covered yet. The fixes cover the Linux kernel only: updates for the rest of the system come from Debian "
         "and Ubuntu. Thank you to the Linux kernel community, who write, review and backport these fixes.", "",
-        f"The full list: {full}",
+        f"See [the full list of fixes]({full}).",
     ]
+    return "\n".join(post) + "\n"
+
+
+def render_post(rep: Report, list_path: str) -> str:
+    """The pull request body: the facts of the report and a copy of the post."""
     body = [
         f"Weekly kernel security report: {long_date(rep.from_date)} to {long_date(rep.to_date)}.", "",
         f"- List: `{list_path}`. {totals(rep)}",
@@ -550,10 +560,10 @@ def render_post(rep: Report, list_path: str) -> str:
         body.append(f"- Left out: {', '.join(rep.left_out)}. No Armbian config builds "
                     f"{'this series' if len(rep.left_out) == 1 else 'these series'} from the stable tree.")
     body.append(f"- Post: fixed wording and the {HIGHLIGHTS} top-ranked fixes; the AI step did not run. {AI_NOTE}")
-    body += ["", "Do not merge without review. Nothing is published automatically.", "",
-             "## Draft blog post", "",
-             "Check the draft, then paste it into Ghost.", "", "---", "",
-             *post, "", "---"]
+    body += ["", f"Review and edit the post in `{post_path(list_path)}`. After the merge, it becomes a **draft** "
+             "in Ghost: someone still publishes it there. Nothing is published automatically.", "",
+             "## Blog post", "", "---", "",
+             render_post_md(rep, list_path).rstrip("\n"), "", "---"]
     return "\n".join(body) + "\n"
 
 
@@ -572,7 +582,8 @@ def main(argv=None) -> int:
     ap.add_argument("--from", dest="from_ref", help="older ref (default: second-newest weekly tag)")
     ap.add_argument("--to", dest="to_ref", help="newer ref (default: newest weekly tag)")
     ap.add_argument("--output", help="the full list (Markdown)")
-    ap.add_argument("--post", help="the pull request body: draft post and highlight candidates")
+    ap.add_argument("--post", help="the pull request body")
+    ap.add_argument("--post-md", help="the blog post (docs/weekly/<date>-post.md)")
     ap.add_argument("--candidates", help="the highlight candidates as JSON, for the AI draft")
     ap.add_argument("--repo", default=".", help="armbian/cve checkout with full history and tags")
     ap.add_argument("--fetch-scores", action="store_true",
@@ -585,11 +596,13 @@ def main(argv=None) -> int:
         return 1
     list_path = f"docs/weekly/{rep.to_date.isoformat()}.md"
     texts = {args.output: render_list(rep), args.post: render_post(rep, list_path),
+             args.post_md: render_post_md(rep, list_path),
              args.candidates: json.dumps({"facts": facts(rep), "candidates": rep.candidates}, indent=1) + "\n"}
     for path, text in texts.items():
         if path:
             write(path, text)
-    print(json.dumps({"date": rep.to_date.isoformat(), "list": list_path, "total": rep.total,
+    print(json.dumps({"date": rep.to_date.isoformat(), "list": list_path, "post": post_path(list_path),
+                      "total": rep.total,
                       "per_series": rep.per_series, "left_out": rep.left_out,
                       "from": rep.from_ref, "to": rep.to_ref}))
     return 0

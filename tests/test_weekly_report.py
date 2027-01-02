@@ -260,5 +260,75 @@ class HighlightsTest(unittest.TestCase):
             wh.apply("no markers", ["# t"], None, "m")
 
 
+_gspec = importlib.util.spec_from_file_location("ghost_post", SCRIPT.parent / "ghost-post.py")
+gp = importlib.util.module_from_spec(_gspec)
+sys.modules["ghost_post"] = gp
+_gspec.loader.exec_module(gp)
+
+
+class GhostPostTest(unittest.TestCase):
+    POST = ("<!-- ai-intro -->\n# A calm week: 12 fixes\n\nBetween January 1 and January 8, 12 fixes arrived.\n"
+            "<!-- /ai-intro -->\n\n**What you need to do:** update.\n\n## Worth knowing about\n\n"
+            "<!-- ai-highlights -->\n- **CVE-1**: a fix.\n<!-- /ai-highlights -->\n")
+
+    def test_token_is_a_signed_admin_jwt(self):
+        import base64, hashlib, hmac
+        tok = gp.token("abc:00ff", now=1000)
+        head, payload, sig = tok.split(".")
+        pad = lambda x: x + "=" * (-len(x) % 4)
+        self.assertEqual(json.loads(base64.urlsafe_b64decode(pad(head))), {"alg": "HS256", "typ": "JWT", "kid": "abc"})
+        self.assertEqual(json.loads(base64.urlsafe_b64decode(pad(payload))), {"iat": 1000, "exp": 1300, "aud": "/admin/"})
+        want = hmac.new(bytes.fromhex("00ff"), f"{head}.{payload}".encode(), hashlib.sha256).digest()
+        self.assertEqual(base64.urlsafe_b64decode(pad(sig)), want)
+        with self.assertRaises(gp.GhostError):
+            gp.token("no-colon")
+
+    def test_split_post_takes_the_title_and_drops_the_markers(self):
+        title, body, excerpt = gp.split_post(self.POST)
+        self.assertEqual(title, "A calm week: 12 fixes")
+        self.assertNotIn("<!--", body)
+        self.assertNotIn("# A calm week", body)
+        self.assertEqual(excerpt, "Between January 1 and January 8, 12 fixes arrived.")
+
+    def _ghost(self, existing):
+        calls = []
+        g = gp.Ghost("https://blog.example", "abc:00ff")
+        def req(method, path, data=None):
+            calls.append((method, path, data))
+            if method == "GET":
+                return {"posts": [existing]} if existing else None
+            return {"posts": [dict((data or {}).get("posts", [{}])[0], id="p1", url="https://blog.example/x/")]}
+        g.request = req
+        return g, calls
+
+    def test_creates_a_draft_with_a_fixed_slug(self):
+        g, calls = self._ghost(None)
+        what, _ = g.upsert_draft("kernel-security-2027-01-08", gp.build_post(self.POST, html="<p>x</p>"))
+        self.assertEqual(what, "created a draft")
+        method, path, data = calls[-1]
+        self.assertEqual((method, path), ("POST", "/posts/?source=html"))
+        self.assertEqual(data["posts"][0]["status"], "draft")
+        self.assertEqual(data["posts"][0]["slug"], "kernel-security-2027-01-08")
+
+    def test_updates_a_draft_but_never_a_published_post(self):
+        g, calls = self._ghost({"id": "p1", "status": "draft", "updated_at": "T"})
+        what, _ = g.upsert_draft("s", gp.build_post(self.POST, html="<p>x</p>"))
+        self.assertEqual(what, "updated the draft")
+        self.assertEqual(calls[-1][:2], ("PUT", "/posts/p1/?source=html"))
+        self.assertEqual(calls[-1][2]["posts"][0]["updated_at"], "T")
+        g, calls = self._ghost({"id": "p1", "status": "published", "updated_at": "T"})
+        what, _ = g.upsert_draft("s", gp.build_post(self.POST, html="<p>x</p>"))
+        self.assertEqual(what, "kept: the post is already published")
+        self.assertEqual([c[0] for c in calls], ["GET"])
+
+    def test_without_secrets_nothing_is_sent(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "2027-01-08-post.md"
+            f.write_text(self.POST)
+            with unittest.mock.patch.dict(os.environ, {}, clear=True), \
+                 unittest.mock.patch.object(gp, "to_html", lambda t: "<p>x</p>"):
+                self.assertEqual(gp.main([str(f)]), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

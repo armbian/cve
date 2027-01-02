@@ -52,7 +52,7 @@ jobs:
           [ -n "$FROM_REF" ] && args+=(--from "$FROM_REF")
           [ -n "$TO_REF" ] && args+=(--to "$TO_REF")
           python3 scripts/weekly-report.py "${args[@]}" \
-            --output "$RUNNER_TEMP/list.md" --post "$RUNNER_TEMP/body.md" \
+            --output "$RUNNER_TEMP/list.md" --post "$RUNNER_TEMP/body.md" --post-md "$RUNNER_TEMP/post.md" \
             --candidates "$RUNNER_TEMP/candidates.json" --fetch-scores > "$RUNNER_TEMP/summary.json"
           cat "$RUNNER_TEMP/summary.json"
           python3 - "$RUNNER_TEMP/summary.json" >> "$GITHUB_OUTPUT" <<'EOF'
@@ -60,6 +60,7 @@ jobs:
           s = json.load(open(sys.argv[1]))
           print(f"date={s['date']}")
           print(f"list={s['list']}")
+          print(f"post={s['post']}")
           print(f"total={s['total']}")
           EOF
 
@@ -67,17 +68,18 @@ jobs:
         if: steps.report.outputs.total == '0'
         run: echo "No new kernel security fixes in this period. No pull request opened." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Draft the highlights with Claude
+      - name: Write the title, intro and highlights with Claude
         if: steps.report.outputs.total != '0'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           if [ -z "$ANTHROPIC_API_KEY" ]; then
-            echo "::notice::ANTHROPIC_API_KEY is not set: the pull request has no AI draft"
+            echo "::notice::ANTHROPIC_API_KEY is not set: the post keeps the fixed wording"
             exit 0
           fi
           pip install --quiet 'anthropic>=1.0'
-          python3 scripts/weekly-highlights.py --candidates "$RUNNER_TEMP/candidates.json" --post "$RUNNER_TEMP/body.md"
+          python3 scripts/weekly-highlights.py --candidates "$RUNNER_TEMP/candidates.json" \
+            --post "$RUNNER_TEMP/body.md" --post "$RUNNER_TEMP/post.md"
 
       - name: Open or update the pull request
         if: steps.report.outputs.total != '0'
@@ -85,6 +87,7 @@ jobs:
           GH_TOKEN: ${{ secrets.ACCESS_TOKEN_ARMBIANWORKER || github.token }}
           DATE: ${{ steps.report.outputs.date }}
           LIST: ${{ steps.report.outputs.list }}
+          POST: ${{ steps.report.outputs.post }}
           TOTAL: ${{ steps.report.outputs.total }}
         run: |
           set -euo pipefail
@@ -94,10 +97,18 @@ jobs:
           # One branch per report date: a rerun updates the same pull request.
           br="report/weekly-${DATE}"  # not weekly-report/ or weekly/: those names are branches
           title="Weekly kernel security report: ${DATE}"
+          # A person edited the branch (the post, most likely): keep the edits, do not force-push.
+          if git fetch -q origin "$br" 2>/dev/null &&
+             [ "$(git log -1 --format=%an FETCH_HEAD)" != "armbianworker" ]; then
+            echo "::warning::$br has commits by a person: kept them, the branch is not updated"
+            echo "Kept $br: it has commits by a person." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           mkdir -p "$(dirname "$LIST")"
           cp "$RUNNER_TEMP/list.md" "$LIST"
+          cp "$RUNNER_TEMP/post.md" "$POST"
           git checkout -q -B "$br"
-          git add -- "$LIST"
+          git add -- "$LIST" "$POST"
           git commit -q -m "$title" -m "[skip ci]"
           git push -q --force origin "$br"
           pr=$(gh pr list --head "$br" --state open --json number --jq '.[0].number // empty')

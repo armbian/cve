@@ -155,14 +155,15 @@ def ask(facts: dict, candidates: list[dict], model: str) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--candidates", required=True, help="JSON from scripts/weekly-report.py --candidates")
-    ap.add_argument("--post", required=True, help="pull request body with the markers")
+    ap.add_argument("--post", required=True, action="append",
+                    help="a file with the markers: the PR body and the post file; give it more than once")
     ap.add_argument("--model", default=os.environ.get("MODEL") or DEFAULT_MODEL)
     args = ap.parse_args(argv)
 
-    post = Path(args.post)
-    body = post.read_text()
-    if any(m not in body for m in (AI_START, AI_END, INTRO_START, INTRO_END)):
-        return warn(f"markers missing in {post}")
+    posts = [Path(p) for p in args.post]
+    for post in posts:
+        if any(m not in post.read_text() for m in (AI_START, AI_END, INTRO_START, INTRO_END)):
+            return warn(f"markers missing in {post}")
     data = json.loads(Path(args.candidates).read_text())
     facts, candidates = data["facts"], data["candidates"]
     if not candidates:
@@ -192,7 +193,8 @@ def main(argv=None) -> int:
         warn("the AI title or intro misses a count or date: kept the fixed wording")
     if highlights is None:
         warn("the AI highlights do not name enough candidate CVEs: kept the ranked list")
-    write(post, apply(body, intro, highlights, args.model))
+    for post in posts:
+        write(post, apply(post.read_text(), intro, highlights, args.model))
     print(f"weekly-highlights: {args.model}: intro {'used' if intro else 'rejected'}, "
           f"highlights {'used' if highlights else 'rejected'}")
     return 0
