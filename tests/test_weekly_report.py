@@ -6,6 +6,7 @@ and built-files/index.json, tags two points, and checks what the report calls ne
 
 from __future__ import annotations
 
+import datetime as dt
 import importlib.util
 import json
 import os
@@ -320,6 +321,27 @@ class GhostPostTest(unittest.TestCase):
         what, _ = g.upsert_draft("s", gp.build_post(self.POST, html="<p>x</p>"))
         self.assertEqual(what, "kept: the post is already published")
         self.assertEqual([c[0] for c in calls], ["GET"])
+
+    def test_cover_is_picked_by_iso_week(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n in range(1, 4):
+                (Path(d) / f"cover-{n:02d}.jpg").write_bytes(b"x")
+            week = dt.date(2027, 1, 4).isocalendar()[1]  # ISO week 1
+            self.assertEqual(gp.cover_for("2027-01-04", Path(d)).name, f"cover-{week % 3 + 1:02d}.jpg")
+            self.assertNotEqual(gp.cover_for("2027-01-04", Path(d)), gp.cover_for("2027-01-11", Path(d)))
+            self.assertIsNone(gp.cover_for("2027-01-04", Path(d) / "none"))
+
+    def test_cover_is_uploaded_only_when_the_draft_has_none(self):
+        g, calls = self._ghost(None)
+        g.upload = lambda path: calls.append(("UPLOAD", path.name, None)) or "https://blog.example/c.jpg"
+        g.upsert_draft("s", gp.build_post(self.POST, html="<p>x</p>"), Path("cover-03.jpg"))
+        self.assertIn(("UPLOAD", "cover-03.jpg", None), calls)
+        self.assertEqual(calls[-1][2]["posts"][0]["feature_image"], "https://blog.example/c.jpg")
+        g, calls = self._ghost({"id": "p1", "status": "draft", "updated_at": "T", "feature_image": "https://chosen"})
+        g.upload = lambda path: calls.append(("UPLOAD", path.name, None)) or "x"
+        g.upsert_draft("s", gp.build_post(self.POST, html="<p>x</p>"), Path("cover-03.jpg"))
+        self.assertNotIn("UPLOAD", [c[0] for c in calls])
+        self.assertNotIn("feature_image", calls[-1][2]["posts"][0])
 
     def test_without_secrets_nothing_is_sent(self):
         with tempfile.TemporaryDirectory() as d:
