@@ -29,7 +29,7 @@ Apply the patches in `series.conf` order on the commit in `base`. Each [release]
 | `fasttrack/` | The Python backport tool (`python3 -m fasttrack.cli`) |
 | `scripts/` | Helper scripts, including `build-test.sh` used by CI |
 | `tests/` | Unit tests for the fasttrack tool |
-| `docs/` | Documentation assets |
+| `docs/` | Documentation assets; `docs/weekly/` holds the weekly reports |
 | `fasttrack.sh` | Thin wrapper that runs `python3 -m fasttrack.cli` |
 | `report.md` | Latest gather-and-verify report, per series |
 | `cve-report.md` | Latest per-incident resolution report |
@@ -249,6 +249,20 @@ Once merged, the next `run` adds it to `patches/<series>/`, after the clean main
 - **Built files:** `.github/workflows/built-files.yml` checks every hour, on a GitHub-hosted runner, whether a config, `image-info.json` or the `weekly` bases changed (`built-files.py --dry-run`). Only then it makes the changed lists on the runner named by repo variable `BUILTFILES_RUNNER` (docker, about 20 GB; keep it fixed so the caches stay) and merges them to `main` through a bot PR. Without the variable the lists are not updated.
 - **Status:** <https://actions.armbian.com/?repo=cve> shows all workflows of this repository.
 - **Manual dispatch:** takes CVE ids, or `unpatched`, plus an optional fix commit and a Claude toggle. Results go to `cve/` on a branch, with a PR into `main` for review. Claude in CI needs the `ANTHROPIC_API_KEY` secret.
+
+## Weekly report
+
+`.github/workflows/weekly-report.yml` runs after each successful `weekly-tag`. It opens one PR per weekly tag. The PR adds `docs/weekly/<date>.md`, the full list of fixes new that week. The PR body has a draft blog post and highlight candidates. A person edits the post and pastes it into Ghost. Nothing is merged or published automatically. A rerun updates the same PR. With no new fixes, the job opens no PR.
+
+```
+scripts/weekly-report.py --from weekly-2026-12-28 --to weekly-2027-01-04 --output list.md --post body.md
+```
+
+- **Refs:** the two newest `weekly-YYYY-MM-DD` tags by default. Manual dispatch takes `from` and `to`.
+- **New fix:** a fix is (series, upstream commit), never a filename: files are renumbered when the set is made again. A CVE is new for a series when it is in the series at `--to`, not at `--from`, and none of its upstream commits was ever in that series at or before `--from`. A fix that left the set and came back is not new.
+- **Added:** when the fix first appeared in git history. A CVE with several patches gets the date of the last one.
+- **Series:** only series that a config in `built-files/index.json` builds from the stable tree. The PR body names the series left out.
+- **Highlights:** up to 15 candidates by keyword, KEV first. Keyword matches are not a severity rating. With the `ANTHROPIC_API_KEY` secret, `scripts/weekly-highlights.py` asks Claude for a draft of up to 5 highlights in the PR body. Without it, or when the API call fails, the PR has no AI draft.
 
 ## Build test
 

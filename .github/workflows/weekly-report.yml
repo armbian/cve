@@ -1,0 +1,110 @@
+name: weekly-report
+
+# After weekly-tag: the kernel security fixes new this week (scripts/weekly-report.py).
+# Opens one pull request per weekly tag with docs/weekly/<date>.md and, in the body, a
+# draft blog post and highlight candidates. Claude drafts the highlights when the
+# ANTHROPIC_API_KEY secret is set (scripts/weekly-highlights.py). A rerun updates the same
+# pull request. Nothing is merged or published automatically.
+on:
+  workflow_run:
+    workflows: [weekly-tag]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "Older ref (default: second-newest weekly tag)"
+        required: false
+        default: ""
+      to:
+        description: "Newer ref (default: newest weekly tag)"
+        required: false
+        default: ""
+
+concurrency:
+  group: weekly-report
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  report:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Make the report
+        id: report
+        env:
+          # Inputs go through env, never straight into the script.
+          FROM_REF: ${{ inputs.from }}
+          TO_REF: ${{ inputs.to }}
+        run: |
+          set -euo pipefail
+          args=()
+          [ -n "$FROM_REF" ] && args+=(--from "$FROM_REF")
+          [ -n "$TO_REF" ] && args+=(--to "$TO_REF")
+          python3 scripts/weekly-report.py "${args[@]}" \
+            --output "$RUNNER_TEMP/list.md" --post "$RUNNER_TEMP/body.md" \
+            --candidates "$RUNNER_TEMP/candidates.json" > "$RUNNER_TEMP/summary.json"
+          cat "$RUNNER_TEMP/summary.json"
+          python3 - "$RUNNER_TEMP/summary.json" >> "$GITHUB_OUTPUT" <<'EOF'
+          import json, sys
+          s = json.load(open(sys.argv[1]))
+          print(f"date={s['date']}")
+          print(f"list={s['list']}")
+          print(f"total={s['total']}")
+          EOF
+
+      - name: No new fixes
+        if: steps.report.outputs.total == '0'
+        run: echo "No new kernel security fixes in this period. No pull request opened." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Draft the highlights with Claude
+        if: steps.report.outputs.total != '0'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::notice::ANTHROPIC_API_KEY is not set: the pull request has no AI draft"
+            exit 0
+          fi
+          pip install --quiet 'anthropic>=1.0'
+          python3 scripts/weekly-highlights.py --candidates "$RUNNER_TEMP/candidates.json" --post "$RUNNER_TEMP/body.md"
+
+      - name: Open or update the pull request
+        if: steps.report.outputs.total != '0'
+        env:
+          GH_TOKEN: ${{ secrets.ACCESS_TOKEN_ARMBIANWORKER || github.token }}
+          DATE: ${{ steps.report.outputs.date }}
+          LIST: ${{ steps.report.outputs.list }}
+          TOTAL: ${{ steps.report.outputs.total }}
+        run: |
+          set -euo pipefail
+          git config --global user.name  "armbianworker"
+          git config --global user.email "78210198+armbianworker@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          # One branch per report date: a rerun updates the same pull request.
+          br="weekly-report/${DATE}"
+          title="Weekly kernel security report: ${DATE}"
+          mkdir -p "$(dirname "$LIST")"
+          cp "$RUNNER_TEMP/list.md" "$LIST"
+          git checkout -q -B "$br"
+          git add -- "$LIST"
+          git commit -q -m "$title" -m "[skip ci]"
+          git push -q --force origin "$br"
+          pr=$(gh pr list --head "$br" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+            url=$(gh pr view "$pr" --json url --jq .url)
+          else
+            url=$(gh pr create --head "$br" --base main --title "$title" --body-file "$RUNNER_TEMP/body.md")
+          fi
+          echo "${TOTAL} new CVEs. Pull request: ${url}" >> "$GITHUB_STEP_SUMMARY"
